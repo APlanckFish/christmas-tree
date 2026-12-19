@@ -25,6 +25,21 @@ const httpsConfig = (() => {
 
 export default defineConfig({
   plugins: [reactRouter()],
+  // Pre-bundle the scene with React so the first page load does not trigger
+  // a second Vite optimisation and invalidate the running WebGL context.
+  optimizeDeps: {
+    include: [
+      "three",
+      "three/examples/jsm/environments/RoomEnvironment.js",
+      "three/examples/jsm/geometries/RoundedBoxGeometry.js",
+      "three/examples/jsm/postprocessing/EffectComposer.js",
+      "three/examples/jsm/postprocessing/OutputPass.js",
+      "three/examples/jsm/postprocessing/RenderPass.js",
+      "three/examples/jsm/postprocessing/ShaderPass.js",
+      "three/examples/jsm/postprocessing/UnrealBloomPass.js",
+      "three/examples/jsm/utils/BufferGeometryUtils.js",
+    ],
+  },
   resolve: {
     alias: {
       "~": path.resolve(__dirname, "./app"),

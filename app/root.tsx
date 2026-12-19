@@ -7,9 +7,10 @@ import {
 } from "react-router";
 import type { LinksFunction } from "react-router";
 
-import "./root.css";
+import rootStyles from "./root.css?url";
 
 export const links: LinksFunction = () => [
+  { rel: "stylesheet", href: rootStyles },
   { rel: "preconnect", href: "https://fonts.googleapis.com" },
   {
     rel: "preconnect",

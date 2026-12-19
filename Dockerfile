@@ -29,6 +29,7 @@ RUN npm ci && npm cache clean --force
 COPY --from=builder /app/build ./build
 COPY --from=builder /app/public ./public
 COPY --from=builder /app/server.ts ./
+COPY --from=builder /app/cameraRooms.ts ./
 
 # 验证构建产物（调试用，生产环境可删除）
 RUN ls -la /app/build/ && \

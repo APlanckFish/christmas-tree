@@ -1,3 +1,4 @@
+import { attachCameraRooms } from "./cameraRooms";
 /**
  * Custom React Router v7 Server with WebSocket Support
  *
@@ -11,7 +12,7 @@ import * as http from "http";
 import * as https from "https";
 import * as fs from "fs";
 import * as path from "path";
-import { fileURLToPath } from "url";
+import { fileURLToPath, pathToFileURL } from "url";
 import { dirname } from "path";
 
 // ES 模块中获取 __dirname
@@ -37,7 +38,7 @@ if (!fs.existsSync(BUILD_PATH)) {
 }
 
 // 动态导入构建文件
-const build = (await import(BUILD_PATH)) as ServerBuild;
+const build = (await import(pathToFileURL(BUILD_PATH).href)) as ServerBuild;
 console.log(`✅ Loaded build from: ${BUILD_PATH}`);
 
 // 检查静态资源目录
@@ -62,11 +63,12 @@ const reactRouterHandler = createRequestListener({
 // 手动处理静态资源请求（在 React Router 处理之前）
 // 因为 React Router 可能会将 /assets/ 路径匹配到 catch-all 路由
 const requestListener: http.RequestListener = (req, res) => {
-  const url = req.url || "/";
+  const url = (req.url || "/").split("?")[0];
 
-  // 处理静态资源请求（/assets/ 和 /public/）
-  if (url.startsWith("/assets/") || url.startsWith("/public/")) {
-    const filePath = url.startsWith("/assets/")
+  // Vite 将 public 下的贴图和音乐复制到 build/client 根目录。
+  const bundled = url.startsWith("/assets/");
+  if (bundled || url === "/fir.png" || url === "/bgm.mp3" || url.startsWith("/public/")) {
+    const filePath = !url.startsWith("/public/")
       ? path.join(clientBuildPath, url)
       : path.join(__dirname, "./public", url.replace("/public/", ""));
 
@@ -97,7 +99,7 @@ const requestListener: http.RequestListener = (req, res) => {
         res.writeHead(200, {
           "Content-Type": contentType,
           "Content-Length": fileContent.length,
-          "Cache-Control": "public, max-age=31536000, immutable",
+          "Cache-Control": bundled ? "public, max-age=31536000, immutable" : "no-cache",
         });
         res.end(fileContent);
         return;
@@ -159,80 +161,8 @@ const server = httpsConfig
   : http.createServer(requestListener);
 
 // 创建 WebSocket 服务器
-const wss = new WebSocketServer({ noServer: true });
-
-// 房间管理
-interface Room {
-  id: string;
-  clients: Set<any>;
-}
-
-const rooms = new Map<string, Room>();
-
-// WebSocket 连接处理
-wss.on("connection", (ws, request) => {
-  console.log("🔗 New WebSocket connection");
-
-  // 从 URL 获取房间ID
-  const url = new URL(request.url!, `http://${request.headers.host}`);
-  const roomId = url.searchParams.get("room") || "default";
-
-  // 加入房间
-  if (!rooms.has(roomId)) {
-    rooms.set(roomId, { id: roomId, clients: new Set() });
-  }
-  const room = rooms.get(roomId)!;
-  room.clients.add(ws);
-
-  console.log(
-    `📍 Client joined room: ${roomId} (${room.clients.size} clients)`
-  );
-
-  // 发送欢迎消息
-  ws.send(
-    JSON.stringify({
-      type: "welcome",
-      roomId,
-      message: "Connected to Christmas Tree WebSocket",
-    })
-  );
-
-  // 处理消息
-  ws.on("message", (message) => {
-    try {
-      const data = JSON.parse(message.toString());
-      console.log(`📨 Message in room ${roomId}:`, data.type);
-
-      // 广播给房间内其他客户端
-      room.clients.forEach((client) => {
-        if (client !== ws && client.readyState === 1) {
-          client.send(JSON.stringify(data));
-        }
-      });
-    } catch (error) {
-      console.error("❌ Error processing message:", error);
-    }
-  });
-
-  // 处理断开连接
-  ws.on("close", () => {
-    room.clients.delete(ws);
-    console.log(
-      `👋 Client left room: ${roomId} (${room.clients.size} clients)`
-    );
-
-    // 清理空房间
-    if (room.clients.size === 0) {
-      rooms.delete(roomId);
-      console.log(`🧹 Room ${roomId} deleted`);
-    }
-  });
-
-  // 错误处理
-  ws.on("error", (error) => {
-    console.error("❌ WebSocket error:", error);
-  });
-});
+const wss = new WebSocketServer({ noServer: true, maxPayload: 128 * 1024 });
+attachCameraRooms(wss);
 
 // 处理 WebSocket 升级请求
 server.on("upgrade", (request, socket, head) => {

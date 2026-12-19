@@ -1,3 +1,4 @@
+import { attachCameraRooms } from "./cameraRooms";
 /**
  * Standalone WebSocket Server for Development
  * 独立的 WebSocket 服务器（用于开发环境）
@@ -17,14 +18,6 @@ const __dirname = dirname(__filename);
 
 // 从环境变量读取端口，默认使用 8081（避免网络策略限制）
 const WS_PORT = parseInt(process.env.WS_PORT || "8081", 10);
-
-// 房间管理
-interface Room {
-  id: string;
-  clients: Set<any>;
-}
-
-const rooms = new Map<string, Room>();
 
 // HTTPS 配置（使用与 Vite 相同的证书，支持 WSS）
 // WebRTC 需要 HTTPS，所以 WebSocket 服务器也应该支持 WSS
@@ -55,102 +48,8 @@ if (fs.existsSync(keyPath) && fs.existsSync(certPath)) {
 }
 
 // 创建 WebSocket 服务器
-const wss = new WebSocketServer({ 
-  server,
-  // 允许自签名证书
-  verifyClient: (info) => {
-    console.log("🔍 WebSocket connection attempt from:", info.origin || info.req.headers.origin || 'unknown');
-    return true;
-  }
-});
-
-// 监听升级请求（用于调试）
-server.on('upgrade', (request, socket, head) => {
-  console.log("⬆️  HTTP upgrade request:", request.url);
-  console.log("⬆️  Headers:", request.headers);
-});
-
-// WebSocket 连接处理
-wss.on("connection", (ws, request) => {
-  const clientIP = request.socket.remoteAddress;
-  console.log("🔗 New WebSocket connection from:", clientIP);
-
-  let roomId: string = "default";
-  let room: Room | null = null;
-
-  try {
-    // 从 URL 获取房间ID
-    // 注意：对于 HTTPS/WSS，需要使用 https:// 协议
-    const protocol = request.secure ? 'https' : 'http';
-    const url = new URL(request.url!, `${protocol}://${request.headers.host}`);
-    roomId = url.searchParams.get("room") || "default";
-
-    // 加入房间
-    if (!rooms.has(roomId)) {
-      rooms.set(roomId, { id: roomId, clients: new Set() });
-    }
-    room = rooms.get(roomId)!;
-    room.clients.add(ws);
-
-    console.log(`📍 Client joined room: ${roomId} (${room.clients.size} clients)`);
-
-    // 发送欢迎消息
-    try {
-      ws.send(
-        JSON.stringify({
-          type: "welcome",
-          roomId,
-          message: "Connected to Christmas Tree WebSocket",
-        })
-      );
-    } catch (error) {
-      console.error("❌ Error sending welcome message:", error);
-    }
-  } catch (error) {
-    console.error("❌ Error handling connection:", error);
-    ws.close(1011, "Server error");
-    return;
-  }
-
-  // 处理消息
-  ws.on("message", (message) => {
-    if (!room) return;
-    
-    try {
-      const data = JSON.parse(message.toString());
-      console.log(`📨 Message in room ${roomId}:`, data.type);
-
-      // 广播给房间内其他客户端
-      room.clients.forEach((client) => {
-        if (client !== ws && client.readyState === 1) {
-          client.send(JSON.stringify(data));
-        }
-      });
-    } catch (error) {
-      console.error("❌ Error processing message:", error);
-    }
-  });
-
-  // 处理断开连接
-  ws.on("close", (code, reason) => {
-    if (room) {
-      room.clients.delete(ws);
-      console.log(`👋 Client left room ${roomId} (code: ${code}, reason: ${reason.toString()}, remaining: ${room.clients.size})`);
-
-      // 清理空房间
-      if (room.clients.size === 0) {
-        rooms.delete(roomId);
-        console.log(`🧹 Room ${roomId} deleted`);
-      }
-    }
-  });
-
-  // 错误处理
-  ws.on("error", (error) => {
-    console.error("❌ WebSocket error:", error);
-    console.error("❌ Error details:", error.message);
-  });
-});
+const wss = new WebSocketServer({ server, path: "/ws", maxPayload: 128 * 1024 });
+attachCameraRooms(wss);
 
 // 服务器错误处理
 server.on('error', (error: any) => {

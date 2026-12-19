@@ -159,10 +159,7 @@ export class WebRTCService {
       const offer = await this.pc.createOffer();
       await this.pc.setLocalDescription(offer);
       console.log('📤 Sending offer');
-      this.sendMessage({
-        type: 'offer',
-        ...offer,
-      });
+      this.sendMessage(offer);
     } catch (error) {
       console.error('Failed to create offer:', error);
       throw error;
@@ -193,10 +190,7 @@ export class WebRTCService {
           const answer = await this.pc.createAnswer();
           await this.pc.setLocalDescription(answer);
           console.log('📤 Sending answer');
-          this.sendMessage({
-            type: 'answer',
-            ...answer,
-          });
+          this.sendMessage(answer);
           break;
 
         case 'answer':

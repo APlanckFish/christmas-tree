@@ -1,9 +1,17 @@
-import type { MetaFunction } from "react-router";
+import type { LinksFunction, MetaFunction } from "react-router";
 import { useState, useRef, useEffect } from "react";
+import { receiveCamera } from "~/services/cameraLink";
+import { cameraToken } from "~/services/cameraRelay";
 import QRCode from "qrcode";
 import ChristmasTree from "~/components/ChristmasTree";
 import { useMediaPipe } from "~/hooks/useMediaPipe";
-import "./home.css";
+import treeStyles from "~/components/ChristmasTree.css?url";
+import homeStyles from "./home.css?url";
+
+export const links: LinksFunction = () => [
+  { rel: "stylesheet", href: treeStyles },
+  { rel: "stylesheet", href: homeStyles },
+];
 
 export const meta: MetaFunction = () => {
   return [
@@ -18,17 +26,16 @@ export default function Home() {
   const [connectionStatus, setConnectionStatus] = useState("disconnected");
   const [serverIP, setServerIP] = useState("");
   const [showIPInput, setShowIPInput] = useState(false);
-  const [roomId] = useState(() => Math.random().toString(36).substring(2, 15).toUpperCase());
+  const [roomId, setRoomId] = useState("");
   const [detectedIP, setDetectedIP] = useState<string>("");
   const [showQRModal, setShowQRModal] = useState(false);
   const [uiHidden, setUiHidden] = useState(false);
 
   const localVideoRef = useRef<HTMLVideoElement>(null);
   const remoteVideoRef = useRef<HTMLVideoElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
   const wsRef = useRef<WebSocket | null>(null);
-  const pcRef = useRef<RTCPeerConnection | null>(null);
-  const pendingIceCandidatesRef = useRef<RTCIceCandidate[]>([]);
+  const stopReceiving = useRef<(() => void) | null>(null);
+  const [pairingKey, setPairingKey] = useState("");
   const [isRemoteCamera, setIsRemoteCamera] = useState(false);
   const isRemoteCameraRef = useRef(false); // 用于在闭包中访问最新状态
   const qrCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -118,14 +125,13 @@ export default function Home() {
     // 键盘快捷键 - H 键隐藏/显示 UI
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key.toLowerCase() === 'h') {
-        setUiHidden(!uiHidden);
+        setUiHidden(hidden => !hidden);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     
     return () => {
-      if (wsRef.current) wsRef.current.close();
-      if (pcRef.current) pcRef.current.close();
+      closeConnection();
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, []);
@@ -161,7 +167,7 @@ export default function Home() {
         qrUrl = `${protocol}://${ip}/phone-camera?room=${roomId}&server=${ip}`;
       }
       
-      console.log('[QRCode] Generating QR code for:', qrUrl);
+      qrUrl += "#key=" + pairingKey;
       console.log('[QRCode] IP:', ip, 'Port:', httpPort, 'Protocol:', protocol);
       QRCode.toCanvas(qrCanvasRef.current, qrUrl, { 
         width: 200,
@@ -178,7 +184,7 @@ export default function Home() {
           console.error('[QRCode] Failed to generate QR code:', error);
         });
     }
-  }, [showQRModal, serverIP, detectedIP, roomId]);
+  }, [showQRModal, serverIP, detectedIP, roomId, pairingKey]);
 
   async function startLocalCamera() {
     try {
@@ -205,7 +211,7 @@ export default function Home() {
             if (localVideoRef.current && localVideoRef.current.readyState >= 2 && localVideoRef.current.videoWidth > 0) {
               // 只有在没有连接远程摄像头时才启用本地摄像头
               // 注意：这里需要检查当前的 isRemoteCamera 状态，但初始化时应该是 false
-              const currentIsRemote = isRemoteCamera; // 捕获当前状态
+              const currentIsRemote = isRemoteCameraRef.current;
               if (!currentIsRemote) {
                 setVideoReady(true);
                 console.log('[Camera] Video ready, MediaPipe enabled for local camera');
@@ -235,7 +241,32 @@ export default function Home() {
     }
   }
 
-  async function connectPhoneCamera() {
+  function closeConnection() {
+    stopReceiving.current?.();
+    stopReceiving.current = null;
+    const ws = wsRef.current;
+    wsRef.current = null;
+    ws?.close();
+  }
+
+  function cameraAvailable(remote: boolean) {
+    setIsConnected(remote);
+    setIsConnecting(false);
+    setConnectionStatus(remote ? "connected" : "disconnected");
+    if (remote) setShowQRModal(false);
+    isRemoteCameraRef.current = remote;
+    setIsRemoteCamera(remote);
+    const video = remote ? remoteVideoRef.current : localVideoRef.current;
+    setVideoReady(!!video && video.readyState >= 2 && video.videoWidth > 0);
+  }
+
+  function connectPhoneCamera() {
+    closeConnection();
+    cameraAvailable(false);
+    const token = cameraToken();
+    setPairingKey(token);
+    const room = cameraToken().slice(0, 24);
+    setRoomId(room);
     // 保存 IP 到 localStorage
     if (serverIP.trim()) {
       localStorage.setItem('christmas-tree-server-ip', serverIP.trim());
@@ -280,8 +311,8 @@ export default function Home() {
       // 生产环境：wss://domain.com/ws
       // 开发环境：ws://ip:port/ws
       const wsUrl = wsPort 
-        ? `${protocol}://${ip}:${wsPort}/ws?room=${roomId}`
-        : `${protocol}://${ip}/ws?room=${roomId}`;
+        ? `${protocol}://${ip}:${wsPort}/ws?room=${room}`
+        : `${protocol}://${ip}/ws?room=${room}`;
       console.log('[Connection] Connecting to WebSocket:', wsUrl);
       
       // 创建 WebSocket 连接
@@ -293,358 +324,26 @@ export default function Home() {
       console.log('[Connection] WebSocket created, readyState:', ws.readyState);
 
       ws.onopen = () => {
+        if (wsRef.current !== ws) return;
         console.log("✅ WebSocket connected");
         setConnectionStatus("signaling");
       };
 
-      ws.onmessage = async (event) => {
-        try {
-          const data = JSON.parse(event.data);
-          console.log('[Connection] Received message:', data.type);
-          await handleSignaling(data);
-        } catch (error) {
-          console.error('[Connection] Error parsing message:', error);
-        }
+      stopReceiving.current = receiveCamera(ws, token, remoteVideoRef.current!,
+        () => cameraAvailable(true), () => cameraAvailable(false));
+      ws.onerror = () => {
+        if (wsRef.current === ws) setConnectionStatus("error");
       };
-
-      ws.onerror = (error) => {
-        console.error("❌ WebSocket error:", error);
-        console.error("❌ Failed to connect to:", wsUrl);
-        setConnectionStatus("error");
-        setIsConnecting(false);
+      ws.onclose = event => {
+        if (wsRef.current !== ws) return;
+        closeConnection();
+        cameraAvailable(false);
+        if (!event.wasClean) setConnectionStatus("error");
       };
-
-      ws.onclose = (event) => {
-        console.log("WebSocket closed", event.code, event.reason);
-        setIsConnected(false);
-        setConnectionStatus("disconnected");
-        
-        // 连接丢失时，自动切回本地摄像头（使用 ref 获取最新状态）
-        if (isRemoteCameraRef.current) {
-          console.log('[Camera] Connection lost, auto-switching back to local camera');
-          setVideoReady(false); // 先重置，确保 MediaPipe 重新初始化
-          setIsRemoteCamera(false);
-          isRemoteCameraRef.current = false;
-          
-          // 等待切换完成后重新启用本地摄像头的 MediaPipe
-          setTimeout(() => {
-            if (localVideoRef.current && localVideoRef.current.readyState >= 2 && localVideoRef.current.videoWidth > 0) {
-              setVideoReady(true);
-              console.log('[Camera] Switched back to local camera, MediaPipe enabled');
-              console.log('[Camera] MediaPipe should now be processing local video');
-            }
-          }, 300);
-        }
-        
-        // 如果非正常关闭，尝试重连
-        if (event.code !== 1000 && isConnecting) {
-          console.log("Attempting to reconnect...");
-          setTimeout(() => {
-            if (isConnecting) {
-              connectPhoneCamera();
-            }
-          }, 3000);
-        }
-      };
-
-      // 创建 RTCPeerConnection
-      await setupPeerConnection();
     } catch (error) {
+      closeConnection();
       console.error("Connection error:", error);
       setIsConnecting(false);
-      setConnectionStatus("error");
-    }
-  }
-
-  async function setupPeerConnection() {
-    const pc = new RTCPeerConnection({
-      iceServers: [
-        { urls: "stun:stun.l.google.com:19302" },
-        { urls: "stun:stun1.l.google.com:19302" },
-      ],
-    });
-    pcRef.current = pc;
-
-    pc.onicecandidate = (event) => {
-      if (event.candidate && wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-        wsRef.current.send(
-          JSON.stringify({
-            type: "ice-candidate",
-            candidate: event.candidate,
-          })
-        );
-      }
-    };
-
-    pc.ontrack = (event) => {
-      console.log("📹 Desktop received remote track");
-      console.log("📹 Track kind:", event.track.kind);
-      console.log("📹 Streams count:", event.streams.length);
-      console.log("📹 Remote video ref exists:", !!remoteVideoRef.current);
-      
-      if (event.streams && event.streams.length > 0) {
-        const stream = event.streams[0];
-        console.log("📹 Stream tracks:", stream.getTracks().map(t => ({ kind: t.kind, enabled: t.enabled, readyState: t.readyState })));
-        
-        // 设置连接状态
-        setIsConnected(true);
-        setIsConnecting(false);
-        setConnectionStatus("connected");
-        setShowQRModal(false); // 连接成功后关闭二维码弹窗
-        
-        // 立即切换到远程摄像头（不等待视频加载完成）
-        console.log('[Camera] Auto-switching to remote camera (immediate)');
-        setVideoReady(false); // 先重置，确保 MediaPipe 重新初始化
-        setIsRemoteCamera(true);
-        isRemoteCameraRef.current = true;
-        
-        // 等待视频元素存在后再设置 stream
-        const setStream = () => {
-          if (remoteVideoRef.current) {
-            console.log("📹 Setting stream to video element");
-            remoteVideoRef.current.srcObject = stream;
-            
-            // 等待远程视频准备好
-            remoteVideoRef.current.onloadedmetadata = () => {
-              console.log('[Camera] Remote camera ready');
-              console.log('[Camera] Remote video dimensions:', remoteVideoRef.current?.videoWidth, 'x', remoteVideoRef.current?.videoHeight);
-              
-              // 确保视频播放
-              remoteVideoRef.current?.play().catch(err => {
-                console.error('[Camera] Error playing remote video:', err);
-              });
-              
-              // 等待一下确保视频元素完全准备好，然后启用 MediaPipe
-              setTimeout(() => {
-                if (remoteVideoRef.current && remoteVideoRef.current.readyState >= 2 && remoteVideoRef.current.videoWidth > 0) {
-                  setVideoReady(true);
-                  console.log('[Camera] Video ready, MediaPipe enabled for remote camera');
-                  console.log('[Camera] MediaPipe should now be processing remote video');
-                } else {
-                  console.warn('[Camera] Remote video not fully ready yet, retrying...');
-                  // 重试
-                  setTimeout(() => {
-                    if (remoteVideoRef.current && remoteVideoRef.current.readyState >= 2 && remoteVideoRef.current.videoWidth > 0) {
-                      setVideoReady(true);
-                      console.log('[Camera] Video ready after retry, MediaPipe enabled for remote camera');
-                    }
-                  }, 500);
-                }
-              }, 500);
-            };
-            
-            // 确保视频播放
-            remoteVideoRef.current.oncanplay = () => {
-              console.log('[Camera] Remote video can play');
-              remoteVideoRef.current?.play().catch(err => {
-                console.error('[Camera] Error playing remote video:', err);
-              });
-            };
-            
-            remoteVideoRef.current.onerror = (error) => {
-              console.error('[Camera] Remote video error:', error);
-            };
-          } else {
-            console.warn("📹 Video element not ready, retrying...");
-            // 如果视频元素还不存在，等待一下再重试
-            setTimeout(setStream, 100);
-          }
-        };
-        
-        // 立即尝试设置，如果元素不存在则等待
-        setStream();
-      } else {
-        console.error("📹 No streams in track event");
-      }
-    };
-
-    pc.onconnectionstatechange = () => {
-      console.log("Connection state:", pc.connectionState);
-      if (pc.connectionState === "connected") {
-        setConnectionStatus("connected");
-      } else if (pc.connectionState === "failed") {
-        setConnectionStatus("error");
-        // 连接失败时，切回本地摄像头（使用 ref 获取最新状态）
-        if (isRemoteCameraRef.current) {
-          console.log('[Camera] WebRTC connection failed, auto-switching back to local camera');
-          setIsRemoteCamera(false);
-          isRemoteCameraRef.current = false;
-          setVideoReady(false);
-          setTimeout(() => {
-            if (localVideoRef.current && localVideoRef.current.readyState >= 2 && localVideoRef.current.videoWidth > 0) {
-              setVideoReady(true);
-              console.log('[Camera] Switched back to local camera after connection failure');
-            }
-          }, 200);
-        }
-      } else if (pc.connectionState === "disconnected") {
-        setIsConnected(false);
-        setConnectionStatus("disconnected");
-        // 连接断开时，切回本地摄像头（使用 ref 获取最新状态）
-        if (isRemoteCameraRef.current) {
-          console.log('[Camera] WebRTC connection disconnected, auto-switching back to local camera');
-          setVideoReady(false); // 先重置，确保 MediaPipe 重新初始化
-          setIsRemoteCamera(false);
-          isRemoteCameraRef.current = false;
-          setTimeout(() => {
-            if (localVideoRef.current && localVideoRef.current.readyState >= 2 && localVideoRef.current.videoWidth > 0) {
-              setVideoReady(true);
-              console.log('[Camera] Switched back to local camera after disconnection');
-              console.log('[Camera] MediaPipe should now be processing local video');
-            }
-          }, 300);
-        }
-      } else if (pc.connectionState === "closed") {
-        setIsConnected(false);
-        setConnectionStatus("disconnected");
-        // 连接关闭时，切回本地摄像头（使用 ref 获取最新状态）
-        if (isRemoteCameraRef.current) {
-          console.log('[Camera] WebRTC connection closed, auto-switching back to local camera');
-          setVideoReady(false); // 先重置，确保 MediaPipe 重新初始化
-          setIsRemoteCamera(false);
-          isRemoteCameraRef.current = false;
-          setTimeout(() => {
-            if (localVideoRef.current && localVideoRef.current.readyState >= 2 && localVideoRef.current.videoWidth > 0) {
-              setVideoReady(true);
-              console.log('[Camera] Switched back to local camera after connection closed');
-              console.log('[Camera] MediaPipe should now be processing local video');
-            }
-          }, 300);
-        }
-      }
-    };
-    
-    // 监听 ICE 连接状态变化
-    pc.oniceconnectionstatechange = () => {
-      console.log("ICE connection state:", pc.iceConnectionState);
-      if (pc.iceConnectionState === "disconnected" || pc.iceConnectionState === "failed" || pc.iceConnectionState === "closed") {
-        setIsConnected(false);
-        setConnectionStatus("disconnected");
-        // ICE 连接断开时，切回本地摄像头（使用 ref 获取最新状态）
-        if (isRemoteCameraRef.current) {
-          console.log('[Camera] ICE connection lost, auto-switching back to local camera');
-          setVideoReady(false); // 先重置，确保 MediaPipe 重新初始化
-          setIsRemoteCamera(false);
-          isRemoteCameraRef.current = false;
-          setTimeout(() => {
-            if (localVideoRef.current && localVideoRef.current.readyState >= 2 && localVideoRef.current.videoWidth > 0) {
-              setVideoReady(true);
-              console.log('[Camera] Switched back to local camera after ICE connection lost');
-              console.log('[Camera] MediaPipe should now be processing local video');
-            }
-          }, 300);
-        }
-      }
-    };
-
-    // 桌面端作为接收方，等待手机端发送 offer
-    // 不需要主动创建 offer，等待 handleSignaling 处理手机端的 offer
-    console.log("🖥️ Desktop waiting for phone offer...");
-  }
-
-  async function handleSignaling(data: any) {
-    const pc = pcRef.current;
-    if (!pc) {
-      console.warn("🖥️ PeerConnection not ready, ignoring message:", data.type);
-      return;
-    }
-
-    try {
-      // 忽略欢迎消息
-      if (data.type === "welcome") {
-        console.log("🖥️ Received welcome message");
-        return;
-      }
-
-      if (data.type === "offer") {
-        // 桌面端收到手机端的 offer，创建 answer
-        console.log("🖥️ Desktop received offer from phone");
-        console.log("🖥️ Desktop PC state before setRemoteDescription:", {
-          signalingState: pc.signalingState,
-          connectionState: pc.connectionState,
-          iceConnectionState: pc.iceConnectionState,
-          localDescription: pc.localDescription?.type,
-          remoteDescription: pc.remoteDescription?.type
-        });
-        
-        // 检查状态：只有在 stable 或 have-local-offer 状态下才能设置 remote offer
-        if (pc.signalingState !== "stable" && pc.signalingState !== "have-local-offer") {
-          console.error("🖥️ Desktop PC is not in 'stable' or 'have-local-offer' state, current state:", pc.signalingState);
-          setConnectionStatus("error");
-          return;
-        }
-        
-        await pc.setRemoteDescription(new RTCSessionDescription(data));
-        console.log("🖥️ Desktop set remote description (offer)");
-        console.log("🖥️ Desktop PC state after setRemoteDescription:", pc.signalingState);
-        
-        // 处理缓存的 ICE candidates（现在 remote description 已设置）
-        while (pendingIceCandidatesRef.current.length > 0) {
-          const pendingCandidate = pendingIceCandidatesRef.current.shift();
-          if (pendingCandidate) {
-            try {
-              await pc.addIceCandidate(pendingCandidate);
-              console.log("🖥️ Desktop added pending ICE candidate after setting remote description");
-            } catch (error) {
-              console.error("🖥️ Error adding pending ICE candidate:", error);
-            }
-          }
-        }
-        
-        const answer = await pc.createAnswer({
-          offerToReceiveVideo: true, // 桌面端接收视频
-          offerToReceiveAudio: false,
-        });
-        await pc.setLocalDescription(answer);
-        console.log("🖥️ Desktop created answer, sending to phone");
-        console.log("🖥️ Desktop PC state after setLocalDescription:", pc.signalingState);
-        
-        if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-          wsRef.current.send(JSON.stringify(answer));
-          console.log("🖥️ Desktop answer sent successfully");
-        } else {
-          console.error("🖥️ WebSocket not ready, cannot send answer");
-        }
-      } else if (data.type === "ice-candidate") {
-        // 添加 ICE candidate
-        if (data.candidate) {
-          console.log("🖥️ Desktop received ICE candidate from phone");
-          const candidate = new RTCIceCandidate(data.candidate);
-          
-          // 检查 remote description 是否已设置
-          if (!pc.remoteDescription) {
-            console.log("🖥️ Desktop remote description not set yet, caching ICE candidate");
-            pendingIceCandidatesRef.current.push(candidate);
-            return;
-          }
-          
-          try {
-            await pc.addIceCandidate(candidate);
-            console.log("🖥️ Desktop added ICE candidate");
-            
-            // 处理缓存的 ICE candidates
-            while (pendingIceCandidatesRef.current.length > 0) {
-              const pendingCandidate = pendingIceCandidatesRef.current.shift();
-              if (pendingCandidate) {
-                try {
-                  await pc.addIceCandidate(pendingCandidate);
-                  console.log("🖥️ Desktop added pending ICE candidate");
-                } catch (error) {
-                  console.error("🖥️ Error adding pending ICE candidate:", error);
-                }
-              }
-            }
-          } catch (error) {
-            console.error("🖥️ Error adding ICE candidate:", error);
-            // 如果添加失败，缓存起来稍后重试
-            pendingIceCandidatesRef.current.push(candidate);
-          }
-        }
-      } else {
-        console.log("🖥️ Desktop received unknown message type:", data.type);
-      }
-    } catch (error) {
-      console.error("🖥️ Signaling error:", error);
       setConnectionStatus("error");
     }
   }
@@ -832,22 +531,21 @@ export default function Home() {
       {/* Camera Video Container - 左下角显示摄像头画面（本地或远程） */}
       {/* 本地摄像头：始终显示；远程摄像头：连接后显示 */}
       <div className={`remote-video-container ${(isRemoteCamera ? isConnected : true) ? 'active' : ''}`}>
-        {/* 根据 isRemoteCamera 状态显示对应的视频元素 */}
-        {isRemoteCamera ? (
-          <video
-            ref={remoteVideoRef}
-            autoPlay
-            playsInline
-            muted
-          />
-        ) : (
-          <video
-            ref={localVideoRef}
-            autoPlay
-            playsInline
-            muted
-          />
-        )}
+        {/* 两路视频各自保留 srcObject，切换时只显示当前选中的一路。 */}
+        <video
+          ref={localVideoRef}
+          style={{ display: isRemoteCamera ? 'none' : 'block' }}
+          autoPlay
+          playsInline
+          muted
+        />
+        <video
+          ref={remoteVideoRef}
+          style={{ display: isRemoteCamera ? 'block' : 'none' }}
+          autoPlay
+          playsInline
+          muted
+        />
       </div>
     </div>
   );

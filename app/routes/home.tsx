@@ -366,6 +366,10 @@ export default function Home() {
         .then(checkLocalReady)
         .catch((err) => {
           console.warn('[Camera] Local video autoplay blocked:', err);
+          const resumeOnTap = () => {
+            video.play().then(checkLocalReady).catch(() => {});
+          };
+          document.addEventListener('pointerdown', resumeOnTap, { once: true });
           checkLocalReady();
         });
     } catch (error) {

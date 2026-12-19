@@ -210,6 +210,11 @@ export function useMediaPipe(
 
         report(0.94, "正在编译手势识别模型…", false);
 
+        const isMobileUa =
+          /Android|iPhone|iPad|iPod|Mobile|HarmonyOS|MicroMessenger|XWEB/i.test(
+            navigator.userAgent,
+          );
+
         const createLandmarker = (delegate: "GPU" | "CPU") =>
           HandLandmarker.createFromOptions(vision, {
             baseOptions: {
@@ -218,19 +223,24 @@ export function useMediaPipe(
             },
             runningMode: "VIDEO",
             numHands: 1,
-            minHandDetectionConfidence: 0.6,
-            minHandPresenceConfidence: 0.6,
-            minTrackingConfidence: 0.6,
+            minHandDetectionConfidence: 0.5,
+            minHandPresenceConfidence: 0.5,
+            minTrackingConfidence: 0.5,
           });
 
-        try {
-          landmarker = await createLandmarker("GPU");
-        } catch (gpuError) {
-          console.warn(
-            "[MediaPipe] GPU delegate failed, falling back to CPU:",
-            gpuError,
-          );
+        if (isMobileUa) {
+          // 移动端 Three.js 已占用 WebGL2，直接使用 WASM SIMD CPU delegate 避免 WebView/GPU 冲突
           landmarker = await createLandmarker("CPU");
+        } else {
+          try {
+            landmarker = await createLandmarker("GPU");
+          } catch (gpuError) {
+            console.warn(
+              "[MediaPipe] GPU delegate failed, falling back to CPU:",
+              gpuError,
+            );
+            landmarker = await createLandmarker("CPU");
+          }
         }
 
         if (!mounted) {
@@ -279,6 +289,9 @@ export function useMediaPipe(
 
     let cancelled = false;
     lastVideoTimeRef.current = -1;
+    let lastInferAt = 0;
+    let lastTimestampMs = 0;
+    const MIN_INFER_INTERVAL_MS = 50; // ~20 FPS，兼顾流畅度与手机发热
 
     // 稳定的内部状态机（避免每帧直写 React state 造成抖动）
     let committedMode: GestureMode = "TREE";
@@ -366,23 +379,31 @@ export function useMediaPipe(
       const isVideoReady =
         videoElement.readyState >= 2 &&
         videoElement.videoWidth > 0 &&
-        videoElement.videoHeight > 0 &&
-        !videoElement.paused;
+        videoElement.videoHeight > 0;
 
       if (!isVideoReady) {
         animationFrameRef.current = requestAnimationFrame(detectHands);
         return;
       }
 
-      if (videoElement.currentTime !== lastVideoTimeRef.current) {
+      if (videoElement.paused) {
+        videoElement.play().catch(() => {});
+      }
+
+      const now = performance.now();
+      const timeAdvanced = videoElement.currentTime !== lastVideoTimeRef.current;
+      // 部分移动端 WebView 对实时 MediaStream 不会递增 currentTime，因此按时间节流保底驱动推理
+      if (now - lastInferAt >= MIN_INFER_INTERVAL_MS && (timeAdvanced || now - lastInferAt >= 66)) {
         lastVideoTimeRef.current = videoElement.currentTime;
-        const now = performance.now();
+        lastInferAt = now;
+        const ts = Math.max(lastTimestampMs + 1, Math.round(now));
+        lastTimestampMs = ts;
         const aspect = videoElement.videoWidth / videoElement.videoHeight;
 
         try {
           const result = handLandmarkerRef.current.detectForVideo(
             videoElement,
-            now,
+            ts,
           );
           processGestures(result, aspect, now);
         } catch (error) {

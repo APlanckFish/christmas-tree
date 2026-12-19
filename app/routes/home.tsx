@@ -104,7 +104,7 @@ export default function Home() {
           // 使用 RTCPeerConnection 获取本地 IP
           const pc = new RTCPeerConnection({
             iceServers: [
-              { urls: ["stun:stun.miwifi.com:3478", "stun:stun.l.google.com:19302"] },
+              { urls: ["stun:stun.chat.bilibili.com:3478", "stun:stun.l.google.com:19302"] },
             ],
           });
           
@@ -652,17 +652,23 @@ export default function Home() {
       {/* Camera Video Container - 左下角显示摄像头画面（本地或远程） */}
       {/* 本地摄像头：始终显示；远程摄像头：连接后显示 */}
       <div className={`remote-video-container ${(isRemoteCamera ? isConnected : true) ? 'active' : ''}`}>
-        {/* 两路视频各自保留 srcObject，切换时只显示当前选中的一路。 */}
+        {/* 两路视频各自保留 srcObject；用 opacity 切换而非 display:none，防止浏览器暂停未显示 WebRTC 流的首帧解码 */}
         <video
           ref={localVideoRef}
-          style={{ display: isRemoteCamera ? 'none' : 'block' }}
+          style={{
+            opacity: isRemoteCamera ? 0 : 1,
+            pointerEvents: isRemoteCamera ? 'none' : 'auto',
+          }}
           autoPlay
           playsInline
           muted
         />
         <video
           ref={remoteVideoRef}
-          style={{ display: isRemoteCamera ? 'block' : 'none' }}
+          style={{
+            opacity: isRemoteCamera ? 1 : 0,
+            pointerEvents: isRemoteCamera ? 'auto' : 'none',
+          }}
           autoPlay
           playsInline
           muted

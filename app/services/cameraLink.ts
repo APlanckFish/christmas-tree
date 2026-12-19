@@ -4,8 +4,7 @@ function buildIceServers(): RTCIceServer[] {
   const servers: RTCIceServer[] = [
     {
       urls: [
-        "stun:stun.miwifi.com:3478",
-        "stun:stun.qq.com:3478",
+        "stun:stun.chat.bilibili.com:3478",
         "stun:stun.cloudflare.com:3478",
         "stun:stun.l.google.com:19302",
       ],
@@ -99,25 +98,45 @@ export function receiveCamera(
   let closed = false;
   let playing = false;
 
+  let detachVideoListeners: (() => void) | undefined;
+
   function display(stream: MediaStream, mode: "direct" | "relay") {
     if (closed) return;
-    video.onplaying = () => {
-      if (video.srcObject !== stream || !video.videoWidth || closed) return;
-      if (!playing) connected();
-      playing = true;
-      signal(ws, "video-live", { mode });
+    detachVideoListeners?.();
+
+    const checkLive = () => {
+      if (closed || video.srcObject !== stream || playing) return;
+      if (video.videoWidth > 0 && video.readyState >= 2) {
+        playing = true;
+        connected();
+        signal(ws, "video-live", { mode });
+        detachVideoListeners?.();
+      }
     };
+
+    const events = ["playing", "loadedmetadata", "loadeddata", "canplay", "resize"] as const;
+    for (const evt of events) video.addEventListener(evt, checkLive);
+    const poll = window.setInterval(checkLive, 150);
+    detachVideoListeners = () => {
+      for (const evt of events) video.removeEventListener(evt, checkLive);
+      clearInterval(poll);
+      detachVideoListeners = undefined;
+    };
+
     video.srcObject = stream;
-    video.play().catch(() => {
-      if (!closed && !relay) signal(ws, "relay-request");
-    });
+    video
+      .play()
+      .then(checkLive)
+      .catch(() => {
+        if (!closed && !relay) signal(ws, "relay-request");
+      });
   }
   function reset() {
+    detachVideoListeners?.();
     direct?.close();
     direct = undefined;
     relay?.close();
     relay = undefined;
-    video.onplaying = null;
     video.srcObject = null;
     if (playing && !closed) disconnected();
     playing = false;
@@ -150,9 +169,16 @@ export function receiveCamera(
           // fails. Only video.onplaying confirms that the phone is visible.
           display(event.streams[0] ?? new MediaStream([event.track]), "direct");
         };
-        pc.oniceconnectionstatechange = () => {
-          if (pc.iceConnectionState === "failed") signal(ws, "relay-request");
+        const checkFailed = () => {
+          if (
+            pc.iceConnectionState === "failed" ||
+            pc.connectionState === "failed"
+          ) {
+            signal(ws, "relay-request");
+          }
         };
+        pc.oniceconnectionstatechange = checkFailed;
+        pc.onconnectionstatechange = checkFailed;
         await link.describe(data);
         await link.announce(await pc.createAnswer());
       } else if (data.type === "ice-candidate" && direct) {

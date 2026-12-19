@@ -1,7 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
-import { FilesetResolver, HandLandmarker, HandLandmarkerResult } from '@mediapipe/tasks-vision';
+import { useEffect, useRef, useState } from "react";
+import {
+  FilesetResolver,
+  HandLandmarker,
+  type HandLandmarkerResult,
+} from "@mediapipe/tasks-vision";
+import { fetchWithProgress, formatMB, supportsWasmSimd } from "~/services/preload";
 
-export type GestureMode = 'TREE' | 'SCATTER' | 'FOCUS';
+export type GestureMode = "TREE" | "SCATTER" | "FOCUS";
 
 export interface HandState {
   detected: boolean;
@@ -10,215 +15,144 @@ export interface HandState {
   mode: GestureMode;
 }
 
-export function useMediaPipe(videoElement: HTMLVideoElement | null, enabled: boolean = true) {
+export interface MediaPipeLoadStatus {
+  progress: number; // 0..1
+  ready: boolean;
+  detail: string;
+}
+
+export function useMediaPipe(
+  videoElement: HTMLVideoElement | null,
+  enabled: boolean = true,
+  onLoadStatus?: (status: MediaPipeLoadStatus) => void,
+) {
   const [handState, setHandState] = useState<HandState>({
     detected: false,
     x: 0,
     y: 0,
-    mode: 'TREE',
+    mode: "TREE",
   });
+  const [engineReady, setEngineReady] = useState(false);
 
   const handLandmarkerRef = useRef<HandLandmarker | null>(null);
   const lastVideoTimeRef = useRef(-1);
   const animationFrameRef = useRef<number>();
+  const onLoadStatusRef = useRef(onLoadStatus);
 
   useEffect(() => {
-    // 如果 disabled，清理资源并返回
-    if (!enabled) {
-      if (animationFrameRef.current) {
-        cancelAnimationFrame(animationFrameRef.current);
-        animationFrameRef.current = undefined;
-      }
-      return;
-    }
+    onLoadStatusRef.current = onLoadStatus;
+  }, [onLoadStatus]);
 
+  // 1. 页面挂载后立即预加载并初始化 MediaPipe 引擎（不等待摄像头授权）
+  useEffect(() => {
     let mounted = true;
+    let landmarker: HandLandmarker | null = null;
 
-    const initializeMediaPipe = async () => {
+    const report = (progress: number, detail: string, ready = false) => {
+      if (!mounted) return;
+      onLoadStatusRef.current?.({
+        progress: Math.max(0, Math.min(1, progress)),
+        ready,
+        detail,
+      });
+    };
+
+    const initializeEngine = async () => {
       try {
-        const vision = await FilesetResolver.forVisionTasks('/mediapipe/wasm');
+        const wasmFile = supportsWasmSimd()
+          ? "/mediapipe/wasm/vision_wasm_internal.wasm"
+          : "/mediapipe/wasm/vision_wasm_nosimd_internal.wasm";
+        const modelFile = "/mediapipe/hand_landmarker.task";
+
+        let wasmLoaded = 0;
+        let wasmTotal = 9.5 * 1024 * 1024;
+        let modelLoaded = 0;
+        let modelTotal = 7.8 * 1024 * 1024;
+
+        const updateDownloadProgress = () => {
+          const total = wasmTotal + modelTotal;
+          const loaded = wasmLoaded + modelLoaded;
+          const ratio = total > 0 ? Math.min(1, loaded / total) : 0;
+          // 下载占 0 -> 0.85，模型初始化占 0.85 -> 1
+          report(
+            ratio * 0.85,
+            `下载 AI 手势引擎 (${formatMB(loaded)} / ${formatMB(total)})`,
+            false,
+          );
+        };
+
+        report(0.02, "准备加载 AI 手势识别引擎…", false);
+
+        // 并行下载 WASM（预热浏览器缓存）与手势模型（直接内存传入）
+        const [, modelBuffer] = await Promise.all([
+          fetchWithProgress(
+            wasmFile,
+            ({ loaded, total }) => {
+              wasmLoaded = loaded;
+              if (total > 0) wasmTotal = total;
+              updateDownloadProgress();
+            },
+            { cache: "force-cache" },
+          ).catch(() => new Uint8Array(0)),
+          fetchWithProgress(
+            modelFile,
+            ({ loaded, total }) => {
+              modelLoaded = loaded;
+              if (total > 0) modelTotal = total;
+              updateDownloadProgress();
+            },
+            { cache: "force-cache" },
+          ),
+        ]);
 
         if (!mounted) return;
+        report(0.88, "正在初始化手势视觉引擎…", false);
 
-        const createLandmarker = (delegate: 'GPU' | 'CPU') =>
+        const vision = await FilesetResolver.forVisionTasks("/mediapipe/wasm");
+        if (!mounted) return;
+
+        report(0.94, "正在编译手势识别模型…", false);
+
+        const createLandmarker = (delegate: "GPU" | "CPU") =>
           HandLandmarker.createFromOptions(vision, {
             baseOptions: {
-              modelAssetPath: '/mediapipe/hand_landmarker.task',
+              // 传入副本，防止 GPU 失败后 buffer 被转移/消耗导致 CPU 回退失败
+              modelAssetBuffer: new Uint8Array(modelBuffer),
               delegate,
             },
-            runningMode: 'VIDEO',
+            runningMode: "VIDEO",
             numHands: 1,
           });
 
-        let handLandmarker: HandLandmarker;
         try {
-          handLandmarker = await createLandmarker('GPU');
+          landmarker = await createLandmarker("GPU");
         } catch (gpuError) {
-          console.warn('[MediaPipe] GPU delegate failed, falling back to CPU:', gpuError);
-          handLandmarker = await createLandmarker('CPU');
+          console.warn(
+            "[MediaPipe] GPU delegate failed, falling back to CPU:",
+            gpuError,
+          );
+          landmarker = await createLandmarker("CPU");
         }
 
-        if (!mounted) return;
-
-        handLandmarkerRef.current = handLandmarker;
-        console.log('✅ MediaPipe Hand Landmarker initialized');
-        console.log('[MediaPipe] Video element:', videoElement ? 'present' : 'null', videoElement?.videoWidth, 'x', videoElement?.videoHeight);
-
-        if (videoElement) {
-          startDetection();
-        } else {
-          console.warn('[MediaPipe] Video element not available, waiting...');
+        if (!mounted) {
+          landmarker.close();
+          return;
         }
+
+        handLandmarkerRef.current = landmarker;
+        setEngineReady(true);
+        console.log("✅ MediaPipe Hand Landmarker preloaded & ready");
+        report(1, "AI 手势识别已就绪", true);
       } catch (error) {
-        console.error('Failed to initialize MediaPipe:', error);
+        console.error("Failed to initialize MediaPipe:", error);
+        if (!mounted) return;
+        // 即使极端浏览器不支持 WASM，也不阻塞主页面展示
+        setEngineReady(true);
+        report(1, "手势引擎已降级跳过", true);
       }
     };
 
-    const startDetection = () => {
-      // 创建用于旋转视频的 canvas（如果需要）
-      let needsRotation = false;
-      let rotationCanvas: HTMLCanvasElement | null = null;
-      let rotationCtx: CanvasRenderingContext2D | null = null;
-
-      const detectHands = () => {
-        if (!videoElement || !handLandmarkerRef.current || !enabled) {
-          if (!videoElement) {
-            console.warn('[MediaPipe] Video element not available');
-          }
-          if (!handLandmarkerRef.current) {
-            console.warn('[MediaPipe] Hand landmarker not initialized');
-          }
-          if (!enabled) {
-            console.log('[MediaPipe] Detection disabled');
-          }
-          return;
-        }
-
-        // 确保视频已准备好：已加载、有尺寸、正在播放
-        const isVideoReady = 
-          videoElement.readyState >= 2 && // HAVE_CURRENT_DATA
-          videoElement.videoWidth > 0 && 
-          videoElement.videoHeight > 0 &&
-          !videoElement.paused;
-
-        if (!isVideoReady) {
-          animationFrameRef.current = requestAnimationFrame(detectHands);
-          return;
-        }
-
-        // 检查是否需要旋转（竖屏视频需要顺时针旋转90度给MediaPipe处理）
-        // 用户看到的画面不旋转，但处理时需要旋转
-        const isPortrait = videoElement.videoHeight > videoElement.videoWidth;
-        if (isPortrait) {
-          if (!rotationCanvas) {
-            rotationCanvas = document.createElement('canvas');
-            rotationCtx = rotationCanvas.getContext('2d');
-            if (!rotationCtx) {
-              console.error('[MediaPipe] Failed to get canvas context');
-              return;
-            }
-            // 旋转后的尺寸：宽高互换（顺时针旋转90度后，竖屏变横屏）
-            rotationCanvas.width = videoElement.videoHeight;
-            rotationCanvas.height = videoElement.videoWidth;
-            needsRotation = true;
-            console.log('[MediaPipe] Video is portrait, creating rotation canvas for gesture detection');
-          }
-        } else {
-          // 横屏视频不需要旋转
-          needsRotation = false;
-        }
-
-        if (videoElement.currentTime !== lastVideoTimeRef.current) {
-          lastVideoTimeRef.current = videoElement.currentTime;
-
-          try {
-            let videoToProcess: HTMLVideoElement | HTMLCanvasElement = videoElement;
-            
-            // 如果需要旋转（竖屏视频），先绘制到 canvas 并顺时针旋转90度
-            // 这样MediaPipe就能正确识别手势，用户看到的画面保持不变
-            if (needsRotation && rotationCanvas && rotationCtx) {
-              // 清空画布
-              rotationCtx.clearRect(0, 0, rotationCanvas.width, rotationCanvas.height);
-              rotationCtx.save();
-              // 移动到画布中心
-              rotationCtx.translate(rotationCanvas.width / 2, rotationCanvas.height / 2);
-              // 顺时针旋转90度（Math.PI / 2）
-              rotationCtx.rotate(Math.PI / 2);
-              // 绘制视频（注意坐标需要调整，因为旋转后坐标系统变了）
-              rotationCtx.drawImage(
-                videoElement,
-                -videoElement.videoWidth / 2,
-                -videoElement.videoHeight / 2,
-                videoElement.videoWidth,
-                videoElement.videoHeight
-              );
-              rotationCtx.restore();
-              videoToProcess = rotationCanvas;
-            }
-
-            const result = handLandmarkerRef.current.detectForVideo(
-              videoToProcess,
-              performance.now()
-            );
-            processGestures(result);
-          } catch (error) {
-            console.warn('[MediaPipe] Detection error:', error);
-          }
-        }
-
-        animationFrameRef.current = requestAnimationFrame(detectHands);
-      };
-
-      detectHands();
-    };
-
-    const processGestures = (result: HandLandmarkerResult) => {
-      if (result.landmarks && result.landmarks.length > 0) {
-        const lm = result.landmarks[0];
-        
-        // Hand position (middle finger MCP)
-        const x = (lm[9].x - 0.5) * 2;
-        const y = (lm[9].y - 0.5) * 2;
-
-        // Gesture detection
-        const thumb = lm[4];
-        const index = lm[8];
-        const wrist = lm[0];
-        
-        // Pinch detection (thumb and index finger close)
-        const pinchDist = Math.hypot(thumb.x - index.x, thumb.y - index.y);
-        
-        // Openness detection (average distance of fingertips from wrist)
-        const tips = [lm[8], lm[12], lm[16], lm[20]];
-        let avgDist = 0;
-        tips.forEach(t => avgDist += Math.hypot(t.x - wrist.x, t.y - wrist.y));
-        avgDist /= 4;
-
-        let mode: GestureMode;
-        if (pinchDist < 0.05) {
-          mode = 'FOCUS'; // Pinch gesture
-        } else if (avgDist < 0.25) {
-          mode = 'TREE'; // Closed fist
-        } else {
-          mode = 'SCATTER'; // Open hand
-        }
-
-        setHandState({
-          detected: true,
-          x,
-          y,
-          mode,
-        });
-      } else {
-        setHandState(prev => ({
-          ...prev,
-          detected: false,
-          mode: 'TREE', // Default to tree mode when no hand detected
-        }));
-      }
-    };
-
-    initializeMediaPipe();
+    initializeEngine();
 
     return () => {
       mounted = false;
@@ -226,8 +160,154 @@ export function useMediaPipe(videoElement: HTMLVideoElement | null, enabled: boo
         cancelAnimationFrame(animationFrameRef.current);
       }
       handLandmarkerRef.current?.close();
+      handLandmarkerRef.current = null;
+      if (landmarker && landmarker !== handLandmarkerRef.current) {
+        try {
+          landmarker.close();
+        } catch {}
+      }
     };
-  }, [videoElement, enabled]);
+  }, []);
+
+  // 2. 摄像头就绪且引擎就绪后，立即启动手势检测循环（切换摄像头无需重建引擎）
+  useEffect(() => {
+    if (!enabled || !engineReady || !videoElement || !handLandmarkerRef.current) {
+      if (animationFrameRef.current) {
+        cancelAnimationFrame(animationFrameRef.current);
+        animationFrameRef.current = undefined;
+      }
+      return;
+    }
+
+    let cancelled = false;
+    let needsRotation = false;
+    let rotationCanvas: HTMLCanvasElement | null = null;
+    let rotationCtx: CanvasRenderingContext2D | null = null;
+    lastVideoTimeRef.current = -1;
+
+    const processGestures = (result: HandLandmarkerResult) => {
+      if (result.landmarks && result.landmarks.length > 0) {
+        const lm = result.landmarks[0];
+
+        const x = (lm[9].x - 0.5) * 2;
+        const y = (lm[9].y - 0.5) * 2;
+
+        const thumb = lm[4];
+        const index = lm[8];
+        const wrist = lm[0];
+
+        const pinchDist = Math.hypot(thumb.x - index.x, thumb.y - index.y);
+        const tips = [lm[8], lm[12], lm[16], lm[20]];
+        let avgDist = 0;
+        tips.forEach((t) => {
+          avgDist += Math.hypot(t.x - wrist.x, t.y - wrist.y);
+        });
+        avgDist /= 4;
+
+        let mode: GestureMode;
+        if (pinchDist < 0.05) {
+          mode = "FOCUS";
+        } else if (avgDist < 0.25) {
+          mode = "TREE";
+        } else {
+          mode = "SCATTER";
+        }
+
+        setHandState({ detected: true, x, y, mode });
+      } else {
+        setHandState((prev) => ({
+          ...prev,
+          detected: false,
+          mode: "TREE",
+        }));
+      }
+    };
+
+    const detectHands = () => {
+      if (cancelled || !handLandmarkerRef.current) return;
+
+      const isVideoReady =
+        videoElement.readyState >= 2 &&
+        videoElement.videoWidth > 0 &&
+        videoElement.videoHeight > 0 &&
+        !videoElement.paused;
+
+      if (!isVideoReady) {
+        animationFrameRef.current = requestAnimationFrame(detectHands);
+        return;
+      }
+
+      const isPortrait = videoElement.videoHeight > videoElement.videoWidth;
+      if (isPortrait) {
+        if (
+          !rotationCanvas ||
+          rotationCanvas.width !== videoElement.videoHeight ||
+          rotationCanvas.height !== videoElement.videoWidth
+        ) {
+          rotationCanvas = document.createElement("canvas");
+          rotationCtx = rotationCanvas.getContext("2d");
+          if (!rotationCtx) return;
+          rotationCanvas.width = videoElement.videoHeight;
+          rotationCanvas.height = videoElement.videoWidth;
+        }
+        needsRotation = true;
+      } else {
+        needsRotation = false;
+      }
+
+      if (videoElement.currentTime !== lastVideoTimeRef.current) {
+        lastVideoTimeRef.current = videoElement.currentTime;
+
+        try {
+          let videoToProcess: HTMLVideoElement | HTMLCanvasElement = videoElement;
+
+          if (needsRotation && rotationCanvas && rotationCtx) {
+            rotationCtx.clearRect(
+              0,
+              0,
+              rotationCanvas.width,
+              rotationCanvas.height,
+            );
+            rotationCtx.save();
+            rotationCtx.translate(
+              rotationCanvas.width / 2,
+              rotationCanvas.height / 2,
+            );
+            rotationCtx.rotate(Math.PI / 2);
+            rotationCtx.drawImage(
+              videoElement,
+              -videoElement.videoWidth / 2,
+              -videoElement.videoHeight / 2,
+              videoElement.videoWidth,
+              videoElement.videoHeight,
+            );
+            rotationCtx.restore();
+            videoToProcess = rotationCanvas;
+          }
+
+          const result = handLandmarkerRef.current.detectForVideo(
+            videoToProcess,
+            performance.now(),
+          );
+          processGestures(result);
+        } catch (error) {
+          console.warn("[MediaPipe] Detection error:", error);
+        }
+      }
+
+      animationFrameRef.current = requestAnimationFrame(detectHands);
+    };
+
+    detectHands();
+
+    return () => {
+      cancelled = true;
+      if (animationFrameRef.current) {
+        cancelAnimationFrame(animationFrameRef.current);
+        animationFrameRef.current = undefined;
+      }
+    };
+  }, [videoElement, enabled, engineReady]);
 
   return handState;
 }

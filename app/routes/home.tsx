@@ -1,10 +1,12 @@
 import type { LinksFunction, MetaFunction } from "react-router";
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import { receiveCamera } from "~/services/cameraLink";
 import { cameraToken } from "~/services/cameraRelay";
+import { fetchWithProgress, formatMB } from "~/services/preload";
 import QRCode from "qrcode";
 import ChristmasTree from "~/components/ChristmasTree";
-import { useMediaPipe } from "~/hooks/useMediaPipe";
+import LoadingScreen from "~/components/LoadingScreen";
+import { useMediaPipe, type MediaPipeLoadStatus } from "~/hooks/useMediaPipe";
 import treeStyles from "~/components/ChristmasTree.css?url";
 import homeStyles from "./home.css?url";
 
@@ -43,9 +45,50 @@ export default function Home() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const bgmRef = useRef<HTMLAudioElement>(null);
 
+  // 全资源预加载状态（全部就绪后再揭幕展示页面）
+  const [sceneReady, setSceneReady] = useState(false);
+  const [bgmProgress, setBgmProgress] = useState(0);
+  const [bgmReady, setBgmReady] = useState(false);
+  const [bgmDetail, setBgmDetail] = useState("等待缓冲背景音乐…");
+  const [bgmUrl, setBgmUrl] = useState<string>("");
+  const [mediaPipeStatus, setMediaPipeStatus] = useState<MediaPipeLoadStatus>({
+    progress: 0,
+    ready: false,
+    detail: "准备加载 AI 手势识别引擎…",
+  });
+  const [loaderFadingOut, setLoaderFadingOut] = useState(false);
+  const [loaderMounted, setLoaderMounted] = useState(true);
+
+  const handleSceneReady = useCallback(() => {
+    setSceneReady(true);
+  }, []);
+
+  const handleMediaPipeLoad = useCallback((status: MediaPipeLoadStatus) => {
+    setMediaPipeStatus(status);
+  }, []);
+
+  const allResourcesReady = sceneReady && bgmReady && mediaPipeStatus.ready;
+  const totalProgress = allResourcesReady
+    ? 100
+    : Math.min(
+        99,
+        (sceneReady ? 20 : 6) +
+          bgmProgress * 20 +
+          mediaPipeStatus.progress * 60,
+      );
+
+  const loadingStatusText = allResourcesReady
+    ? "全部资源已就绪，即将点亮圣诞树 ✨"
+    : !sceneReady
+      ? "正在构建 3D 圣诞树与针叶光影…"
+      : !mediaPipeStatus.ready
+        ? mediaPipeStatus.detail
+        : bgmDetail;
+
   const handState = useMediaPipe(
     isRemoteCamera ? remoteVideoRef.current : localVideoRef.current,
-    videoReady // 视频准备好时启用 MediaPipe（无论是本地还是远程摄像头）
+    videoReady, // 视频准备好时启用 MediaPipe（引擎已在加载页预先初始化完毕）
+    handleMediaPipeLoad,
   );
 
   // 自动检测服务器地址（优先使用当前访问的域名）
@@ -113,22 +156,42 @@ export default function Home() {
     }
     
     detectServerAddress();
-    startLocalCamera();
-    
-    // 背景音乐
-    if (bgmRef.current) {
-      bgmRef.current.volume = 0.3;
-      bgmRef.current.play().catch(() => {
-        // 自动播放失败，等待用户交互
-        const playOnClick = () => {
-          bgmRef.current?.play().then(() => {
-            document.removeEventListener('click', playOnClick);
-          }).catch(() => {});
-        };
-        document.addEventListener('click', playOnClick, { once: true });
+
+    // 预加载背景音乐（流式进度 + Blob URL，避免播放时二次拉取）
+    let cancelled = false;
+    let objectUrl: string | null = null;
+    fetchWithProgress(
+      "/bgm.mp3",
+      ({ loaded, total, ratio }) => {
+        if (cancelled) return;
+        setBgmProgress(ratio);
+        setBgmDetail(
+          total > 0
+            ? `缓冲圣诞背景音乐 (${formatMB(loaded)} / ${formatMB(total)})`
+            : "缓冲圣诞背景音乐…",
+        );
+      },
+      { cache: "force-cache" },
+    )
+      .then((bytes) => {
+        if (cancelled) return;
+        objectUrl = URL.createObjectURL(
+          new Blob([bytes], { type: "audio/mpeg" }),
+        );
+        setBgmUrl(objectUrl);
+        setBgmProgress(1);
+        setBgmDetail("圣诞音乐已就绪");
+        setBgmReady(true);
+      })
+      .catch((err) => {
+        console.warn("[BGM] Preload fallback:", err);
+        if (cancelled) return;
+        setBgmUrl("/bgm.mp3");
+        setBgmProgress(1);
+        setBgmDetail("圣诞音乐已就绪");
+        setBgmReady(true);
       });
-    }
-    
+
     // 键盘快捷键 - H 键隐藏/显示 UI
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key.toLowerCase() === 'h') {
@@ -138,10 +201,47 @@ export default function Home() {
     window.addEventListener('keydown', handleKeyDown);
     
     return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
       closeConnection();
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, []);
+
+  // 全部资源就绪后再平滑揭幕页面，并启动摄像头与背景音乐
+  useEffect(() => {
+    if (!allResourcesReady) return;
+    startLocalCamera();
+
+    const fadeTimer = window.setTimeout(() => {
+      setLoaderFadingOut(true);
+    }, 320);
+    const unmountTimer = window.setTimeout(() => {
+      setLoaderMounted(false);
+    }, 1020);
+
+    return () => {
+      clearTimeout(fadeTimer);
+      clearTimeout(unmountTimer);
+    };
+  }, [allResourcesReady]);
+
+  // 音频缓冲完毕后尝试播放（若被浏览器自动播放策略拦截，则在首次点击时无缝起播）
+  useEffect(() => {
+    if (!allResourcesReady || !bgmUrl || !bgmRef.current) return;
+    const audio = bgmRef.current;
+    audio.volume = 0.3;
+    let playOnClick: (() => void) | null = null;
+    audio.play().catch(() => {
+      playOnClick = () => {
+        audio.play().catch(() => {});
+      };
+      document.addEventListener("click", playOnClick, { once: true });
+    });
+    return () => {
+      if (playOnClick) document.removeEventListener("click", playOnClick);
+    };
+  }, [allResourcesReady, bgmUrl]);
 
   // 生成二维码
   useEffect(() => {
@@ -417,13 +517,27 @@ export default function Home() {
         mode={handState.mode} 
         handPosition={{ x: handState.x, y: handState.y }}
         handDetected={handState.detected}
+        onReady={handleSceneReady}
       />
 
+      {loaderMounted && (
+        <LoadingScreen
+          progress={totalProgress}
+          statusText={loadingStatusText}
+          fadingOut={loaderFadingOut}
+          steps={[
+            { key: "scene", label: "3D 圣诞树", ready: sceneReady },
+            { key: "bgm", label: "圣诞音乐", ready: bgmReady },
+            { key: "ai", label: "AI 手势引擎", ready: mediaPipeStatus.ready },
+          ]}
+        />
+      )}
+
       {/* Background Music */}
-      <audio ref={bgmRef} src="/bgm.mp3" loop />
+      <audio ref={bgmRef} src={bgmUrl || undefined} loop />
 
       {/* Title Overlay */}
-      <div className={`ui-layer ${uiHidden ? 'ui-hidden' : ''}`}>
+      <div className={`ui-layer ${uiHidden || !allResourcesReady ? 'ui-hidden' : ''}`}>
         <h1 className="title">Merry Christmas 小秋秋</h1>
         <div className="gesture-hint">
           {handState.detected ? (
@@ -455,7 +569,7 @@ export default function Home() {
       </div>
 
       {/* Camera Button - Bottom Floating */}
-      <div className="camera-button-container">
+      <div className={`camera-button-container ${!allResourcesReady ? 'ui-hidden' : ''}`}>
         <button className="camera-btn-main" onClick={connectPhoneCamera}>
           <span className="camera-icon">📱</span>
           连接手机摄像头

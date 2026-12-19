@@ -243,7 +243,7 @@
   transform: translateX(-50%);
   z-index: 100;
   pointer-events: auto;
-  animation: fadeInUp 1s ease-out 2s both;
+  transition: opacity 0.6s ease;
 }
 
 .camera-btn-main {
@@ -395,5 +395,289 @@
   .video-container {
     width: 120px;
     height: 90px;
+  }
+}
+
+/* Luxury Winter-Night Preloader */
+.preload-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background:
+    radial-gradient(circle at 50% 32%, rgba(24, 48, 96, 0.96) 0%, rgba(7, 15, 34, 0.99) 56%, #02050d 100%);
+  opacity: 1;
+  transform: scale(1);
+  transition:
+    opacity 0.68s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.68s cubic-bezier(0.22, 1, 0.36, 1);
+  overflow: hidden;
+  user-select: none;
+}
+
+.preload-overlay.preload-fade-out {
+  opacity: 0;
+  transform: scale(1.03);
+  pointer-events: none;
+}
+
+.preload-ambient {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.preload-sparkle {
+  position: absolute;
+  border-radius: 50%;
+  background: #fff3c4;
+  box-shadow: 0 0 12px 3px rgba(252, 224, 139, 0.65);
+  animation: preloadTwinkle 3.2s ease-in-out infinite;
+}
+
+@keyframes preloadTwinkle {
+  0%, 100% {
+    opacity: 0.15;
+    transform: scale(0.7);
+  }
+  50% {
+    opacity: 0.9;
+    transform: scale(1.3);
+  }
+}
+
+.preload-card {
+  position: relative;
+  width: 100%;
+  max-width: 440px;
+  padding: 40px 34px 34px;
+  border-radius: 22px;
+  background: linear-gradient(
+    160deg,
+    rgba(16, 28, 54, 0.82) 0%,
+    rgba(9, 16, 32, 0.9) 100%
+  );
+  border: 1px solid rgba(227, 191, 102, 0.28);
+  box-shadow:
+    0 24px 80px rgba(0, 0, 0, 0.65),
+    0 0 60px rgba(212, 175, 55, 0.12),
+    inset 0 1px 0 rgba(255, 244, 206, 0.16);
+  backdrop-filter: blur(18px);
+  text-align: center;
+}
+
+.preload-emblem {
+  position: relative;
+  width: 74px;
+  height: 82px;
+  margin: 0 auto 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.preload-emblem-glow {
+  position: absolute;
+  inset: 6px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(252, 226, 148, 0.35) 0%, transparent 70%);
+  filter: blur(10px);
+  animation: preloadBreath 2.8s ease-in-out infinite;
+}
+
+@keyframes preloadBreath {
+  0%, 100% {
+    opacity: 0.55;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.12);
+  }
+}
+
+.preload-tree-svg {
+  position: relative;
+  width: 68px;
+  height: 76px;
+  filter: drop-shadow(0 0 12px rgba(243, 207, 122, 0.45));
+}
+
+.preload-star {
+  transform-origin: 40px 15px;
+  animation: preloadStarPulse 2.4s ease-in-out infinite;
+}
+
+@keyframes preloadStarPulse {
+  0%, 100% {
+    opacity: 0.85;
+    transform: scale(0.95);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+}
+
+.preload-title {
+  margin: 0;
+  font-family: 'Cinzel', 'Didot', 'Bodoni MT', 'Georgia', 'Times New Roman', serif;
+  font-size: 30px;
+  font-weight: 400;
+  letter-spacing: 5px;
+  text-transform: uppercase;
+  background: linear-gradient(180deg, #fffdf4 0%, #f7d98b 58%, #cf9d3a 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+.preload-subtitle {
+  margin: 8px 0 28px;
+  font-size: 13px;
+  letter-spacing: 2px;
+  color: rgba(245, 224, 166, 0.72);
+}
+
+.preload-meter-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.preload-status-text {
+  font-size: 12px;
+  color: rgba(246, 231, 189, 0.82);
+  letter-spacing: 0.5px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.preload-percent {
+  font-family: 'Cinzel', 'Georgia', serif;
+  font-size: 16px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: #fce8a8;
+  flex-shrink: 0;
+}
+
+.preload-bar-track {
+  position: relative;
+  height: 8px;
+  width: 100%;
+  border-radius: 999px;
+  background: rgba(255, 245, 214, 0.08);
+  border: 1px solid rgba(212, 175, 55, 0.24);
+  overflow: visible;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.55);
+}
+
+.preload-bar-fill {
+  position: relative;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #b58325 0%, #e7be5e 55%, #fff0b8 100%);
+  box-shadow: 0 0 16px rgba(247, 213, 122, 0.55);
+  transition: width 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+  overflow: hidden;
+}
+
+.preload-bar-shimmer {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.45) 50%,
+    transparent 100%
+  );
+  transform: translateX(-100%);
+  animation: preloadShimmer 1.8s ease-in-out infinite;
+}
+
+@keyframes preloadShimmer {
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.preload-bar-dot {
+  position: absolute;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: #fffbe6;
+  box-shadow: 0 0 12px 3px rgba(255, 232, 154, 0.9);
+  transition: left 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.preload-steps {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 24px;
+}
+
+.preload-step-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 11px;
+  letter-spacing: 0.6px;
+  color: rgba(242, 224, 174, 0.58);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(212, 175, 55, 0.16);
+  transition: all 0.35s ease;
+}
+
+.preload-step-pill.is-ready {
+  color: #fceea7;
+  background: rgba(212, 175, 55, 0.14);
+  border-color: rgba(243, 207, 122, 0.48);
+  box-shadow: 0 0 14px rgba(212, 175, 55, 0.16);
+}
+
+.preload-step-icon {
+  font-size: 11px;
+  display: inline-block;
+}
+
+.preload-step-pill:not(.is-ready) .preload-step-icon {
+  animation: preloadSpin 1.6s linear infinite;
+}
+
+@keyframes preloadSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 520px) {
+  .preload-card {
+    padding: 32px 22px 26px;
+    border-radius: 18px;
+  }
+
+  .preload-title {
+    font-size: 24px;
+    letter-spacing: 3px;
+  }
+
+  .preload-steps {
+    gap: 8px;
   }
 }

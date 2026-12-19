@@ -53,7 +53,17 @@ export function createScene(
 
   const backdrop = winter();
   scene.background = backdrop;
-  const needles = new THREE.TextureLoader().load("/fir.png");
+  let textureReady = false;
+  const needles = new THREE.TextureLoader().load(
+    "/fir.png",
+    () => {
+      textureReady = true;
+    },
+    undefined,
+    () => {
+      textureReady = true;
+    },
+  );
   needles.colorSpace = THREE.SRGBColorSpace;
   const grow = evergreen(world, needles);
   const decorate = ornaments(world);
@@ -145,7 +155,7 @@ export function createScene(
     photos.update(spread, mode === "FOCUS", camera.aspect, dt);
     scene.backgroundIntensity = 1 - 0.72 * focus;
     composer.render(dt);
-    if (!started) {
+    if (!started && textureReady) {
       started = true;
       ready();
     }

@@ -1,20 +1,28 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { createScene, type TreeControls } from "./tree/scene";
 
-export default function ChristmasTree(props: TreeControls) {
+interface ChristmasTreeProps extends TreeControls {
+  onReady?: () => void;
+}
+
+export default function ChristmasTree({ onReady, ...props }: ChristmasTreeProps) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const controls = useRef(props);
-  const [isInitialized, setIsInitialized] = useState(false);
+  const controls = useRef<TreeControls>(props);
+  const onReadyRef = useRef(onReady);
 
   useEffect(() => {
     controls.current = props;
-  }, [props]);
+  }, [props.mode, props.handPosition, props.handDetected]);
+
+  useEffect(() => {
+    onReadyRef.current = onReady;
+  }, [onReady]);
 
   useEffect(() => {
     const container = containerRef.current!;
     let dispose: (() => void) | undefined;
     const frame = requestAnimationFrame(() => {
-      dispose = createScene(container, controls, () => setIsInitialized(true));
+      dispose = createScene(container, controls, () => onReadyRef.current?.());
     });
     return () => {
       cancelAnimationFrame(frame);
@@ -22,15 +30,5 @@ export default function ChristmasTree(props: TreeControls) {
     };
   }, []);
 
-  return (
-    <>
-      <div ref={containerRef} className="christmas-tree-container" />
-      {!isInitialized && (
-        <div className="tree-loader">
-          <div className="tree-spinner"></div>
-          <div className="tree-loader-text">Loading Christmas Magic...</div>
-        </div>
-      )}
-    </>
-  );
+  return <div ref={containerRef} className="christmas-tree-container" />;
 }

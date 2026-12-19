@@ -60,7 +60,9 @@ export default function Home() {
         if (isLocalhost) {
           // 使用 RTCPeerConnection 获取本地 IP
           const pc = new RTCPeerConnection({
-            iceServers: [{ urls: "stun:stun.l.google.com:19302" }]
+            iceServers: [
+              { urls: ["stun:stun.miwifi.com:3478", "stun:stun.l.google.com:19302"] },
+            ],
           });
           
           pc.createDataChannel("");
@@ -94,9 +96,14 @@ export default function Home() {
           setDetectedIP(currentHost);
         }
         
-        // 加载保存的 IP
+        // 仅在非生产 HTTPS 域名环境下加载本地缓存的手动服务器 IP，避免旧局域网 IP 覆盖线上域名导致 WSS 证书校验失败
+        const isProdHttpsDomain =
+          !import.meta.env.DEV &&
+          window.location.protocol === "https:" &&
+          !isLocalhost &&
+          !/^(\d{1,3}\.){3}\d{1,3}$/.test(currentHost);
         const savedIP = localStorage.getItem('christmas-tree-server-ip');
-        if (savedIP) {
+        if (savedIP && !isProdHttpsDomain) {
           setServerIP(savedIP);
         }
       } catch (error) {

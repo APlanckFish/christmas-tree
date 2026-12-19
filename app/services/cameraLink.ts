@@ -1,9 +1,28 @@
 import { receiveFrames, sendFrames } from "./cameraRelay";
 
+function buildIceServers(): RTCIceServer[] {
+  const servers: RTCIceServer[] = [
+    {
+      urls: [
+        "stun:stun.miwifi.com:3478",
+        "stun:stun.qq.com:3478",
+        "stun:stun.cloudflare.com:3478",
+        "stun:stun.l.google.com:19302",
+      ],
+    },
+  ];
+  const turnUrl = import.meta.env.VITE_TURN_URL?.trim();
+  if (turnUrl) {
+    const turn: RTCIceServer = { urls: turnUrl.split(",").map((u: string) => u.trim()).filter(Boolean) };
+    if (import.meta.env.VITE_TURN_USERNAME) turn.username = import.meta.env.VITE_TURN_USERNAME;
+    if (import.meta.env.VITE_TURN_CREDENTIAL) turn.credential = import.meta.env.VITE_TURN_CREDENTIAL;
+    servers.push(turn);
+  }
+  return servers;
+}
+
 const config: RTCConfiguration = {
-  iceServers: [
-    { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] },
-  ],
+  iceServers: buildIceServers(),
 };
 
 function signal(ws: WebSocket, type: string, payload = {}) {

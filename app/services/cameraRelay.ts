@@ -116,11 +116,11 @@ export function receiveFrames(
           canvas.width = frame.width;
           canvas.height = frame.height;
         }
+        ctx.drawImage(frame, 0, 0);
         if (!stream) {
           stream = canvas.captureStream(15);
           firstFrame(stream);
         }
-        ctx.drawImage(frame, 0, 0);
       } finally {
         frame.close();
       }

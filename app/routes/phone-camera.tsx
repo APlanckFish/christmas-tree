@@ -72,6 +72,7 @@ export default function PhoneCamera() {
       streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
+        videoRef.current.play().catch(() => {});
       }
 
       setStatus("Camera ready! Connecting...");

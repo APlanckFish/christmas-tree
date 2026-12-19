@@ -41,3 +41,6 @@ localhost.pem
 .env
 .env.local
 .env.*.local
+
+# Synced from node_modules/@mediapipe/tasks-vision/wasm during predev/prebuild
+public/mediapipe/wasm/

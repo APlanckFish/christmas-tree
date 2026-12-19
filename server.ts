@@ -65,12 +65,24 @@ const reactRouterHandler = createRequestListener({
 const requestListener: http.RequestListener = (req, res) => {
   const url = (req.url || "/").split("?")[0];
 
-  // Vite 将 public 下的贴图和音乐复制到 build/client 根目录。
+  // Vite 将 public 下的贴图、音乐和 MediaPipe 资源复制到 build/client 根目录。
   const bundled = url.startsWith("/assets/");
-  if (bundled || url === "/fir.png" || url === "/bgm.mp3" || url.startsWith("/public/")) {
-    const filePath = !url.startsWith("/public/")
-      ? path.join(clientBuildPath, url)
-      : path.join(__dirname, "./public", url.replace("/public/", ""));
+  const isMediaPipe = url.startsWith("/mediapipe/");
+  if (bundled || isMediaPipe || url === "/fir.png" || url === "/bgm.mp3" || url.startsWith("/public/")) {
+    const baseDir = !url.startsWith("/public/")
+      ? clientBuildPath
+      : path.resolve(__dirname, "./public");
+    const relPath = !url.startsWith("/public/")
+      ? url.replace(/^\/+/, "")
+      : url.replace(/^\/public\/+/, "");
+    const filePath = path.resolve(baseDir, relPath);
+
+    // 防止路径穿越
+    if (!filePath.startsWith(baseDir + path.sep) && filePath !== baseDir) {
+      res.writeHead(403);
+      res.end("Forbidden");
+      return;
+    }
 
     // 检查文件是否存在
     if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
@@ -90,16 +102,23 @@ const requestListener: http.RequestListener = (req, res) => {
         ".ttf": "font/ttf",
         ".mp3": "audio/mpeg",
         ".mp4": "video/mp4",
+        ".wasm": "application/wasm",
+        ".task": "application/octet-stream",
       };
 
       const contentType = mimeTypes[ext] || "application/octet-stream";
 
       try {
         const fileContent = fs.readFileSync(filePath);
+        const cacheControl = bundled
+          ? "public, max-age=31536000, immutable"
+          : isMediaPipe
+            ? "public, max-age=604800"
+            : "no-cache";
         res.writeHead(200, {
           "Content-Type": contentType,
           "Content-Length": fileContent.length,
-          "Cache-Control": bundled ? "public, max-age=31536000, immutable" : "no-cache",
+          "Cache-Control": cacheControl,
         });
         res.end(fileContent);
         return;

@@ -21,6 +21,105 @@ export interface MediaPipeLoadStatus {
   detail: string;
 }
 
+// 切模式需要连续稳定确认的时长（ms），防止单帧误检造成树体剧烈抖动
+const MODE_CONFIRM_MS = 180;
+// 丢手容忍时长（ms），防止快速挥手模糊导致瞬间切回默认态
+const LOST_HAND_GRACE_MS = 400;
+// 手掌坐标指数平滑系数
+const POS_SMOOTH_ALPHA = 0.25;
+
+// 四根手指的 [指尖, PIP 关节, MCP 指根] 关键点索引
+const FINGERS: ReadonlyArray<readonly [number, number, number]> = [
+  [8, 6, 5],   // 食指
+  [12, 10, 9], // 中指
+  [16, 14, 13],// 无名指
+  [20, 18, 17],// 小指
+];
+
+function dist2D(
+  a: { x: number; y: number },
+  b: { x: number; y: number },
+  aspect: number,
+): number {
+  return Math.hypot((a.x - b.x) * aspect, a.y - b.y);
+}
+
+/**
+ * 基于手掌尺度和画面宽高比归一化的手势分类，并带迟滞区间（Schmitt Trigger）：
+ * - 不受手离摄像头远近、画面 16:9 / 竖屏比例影响
+ * - 握拳时大拇指贴近食指不会误判为 FOCUS
+ * - 在 TREE / SCATTER / FOCUS 边界留出明显回差，避免临界抖动
+ */
+function classifyGesture(
+  lm: Array<{ x: number; y: number }>,
+  aspect: number,
+  currentMode: GestureMode,
+): GestureMode {
+  const wrist = lm[0];
+  const indexMcp = lm[5];
+  const middleMcp = lm[9];
+  const pinkyMcp = lm[17];
+
+  // 手掌基准尺度：取手腕到中指根与掌宽的较大值，避免手掌侧倾时尺度塌缩
+  const palmLength = dist2D(wrist, middleMcp, aspect);
+  const palmWidth = dist2D(indexMcp, pinkyMcp, aspect);
+  const palmScale = Math.max(palmLength, palmWidth * 1.15, 0.04);
+
+  // 逐指计算：1) 指尖到手腕的归一化距离；2) 指尖是否伸出到 PIP 关节之外
+  let avgTipRatio = 0;
+  let extendedCount = 0;
+  let curledCount = 0;
+  let otherThreeExtended = 0;
+
+  FINGERS.forEach(([tipIdx, pipIdx], i) => {
+    const tipDist = dist2D(lm[tipIdx], wrist, aspect);
+    const pipDist = dist2D(lm[pipIdx], wrist, aspect);
+    const tipRatio = tipDist / palmScale;
+    avgTipRatio += tipRatio;
+
+    const isExtended = tipDist > pipDist * 1.18 && tipRatio > 1.38;
+    const isCurled = tipDist < pipDist * 1.08 || tipRatio < 1.15;
+
+    if (isExtended) {
+      extendedCount++;
+      if (i > 0) otherThreeExtended++;
+    }
+    if (isCurled) {
+      curledCount++;
+    }
+  });
+  avgTipRatio /= FINGERS.length;
+
+  // 捏合距离（拇指尖 vs 食指尖），按手掌尺度归一化
+  const pinchRatio = dist2D(lm[4], lm[8], aspect) / palmScale;
+
+  // 握拳判定（优先级最高，彻底杜绝握拳时因拇指贴近食指误触 FOCUS 或临界抖成 SCATTER）
+  if (curledCount >= 3 && avgTipRatio < (currentMode === "TREE" ? 1.35 : 1.22)) {
+    return "TREE";
+  }
+
+  // FOCUS（捏合）判定：必须大拇指与食指捏合，且其余三指不能全部握紧（至少 1 根舒展或整体未握拳）
+  const enterFocus = pinchRatio < 0.36 && (otherThreeExtended >= 1 || avgTipRatio > 1.28);
+  const stayFocus = pinchRatio < 0.5 && (otherThreeExtended >= 1 || avgTipRatio > 1.2);
+  if (currentMode === "FOCUS" ? stayFocus : enterFocus) {
+    return "FOCUS";
+  }
+
+  // TREE <-> SCATTER 迟滞区间
+  if (currentMode === "SCATTER") {
+    // 已经张开时，必须明显收拢才切回 TREE
+    if (avgTipRatio < 1.26 && extendedCount <= 1) return "TREE";
+    return "SCATTER";
+  }
+
+  // 当前是 TREE 或刚从 FOCUS 退出：必须明显张开（至少 3 根手指伸展且伸展比足够高）才切 SCATTER
+  if (extendedCount >= 3 && avgTipRatio > 1.52) {
+    return "SCATTER";
+  }
+
+  return "TREE";
+}
+
 export function useMediaPipe(
   videoElement: HTMLVideoElement | null,
   enabled: boolean = true,
@@ -73,7 +172,6 @@ export function useMediaPipe(
           const total = wasmTotal + modelTotal;
           const loaded = wasmLoaded + modelLoaded;
           const ratio = total > 0 ? Math.min(1, loaded / total) : 0;
-          // 下载占 0 -> 0.85，模型初始化占 0.85 -> 1
           report(
             ratio * 0.85,
             `下载 AI 手势引擎 (${formatMB(loaded)} / ${formatMB(total)})`,
@@ -83,7 +181,6 @@ export function useMediaPipe(
 
         report(0.02, "准备加载 AI 手势识别引擎…", false);
 
-        // 并行下载 WASM（预热浏览器缓存）与手势模型（直接内存传入）
         const [, modelBuffer] = await Promise.all([
           fetchWithProgress(
             wasmFile,
@@ -116,12 +213,14 @@ export function useMediaPipe(
         const createLandmarker = (delegate: "GPU" | "CPU") =>
           HandLandmarker.createFromOptions(vision, {
             baseOptions: {
-              // 传入副本，防止 GPU 失败后 buffer 被转移/消耗导致 CPU 回退失败
               modelAssetBuffer: new Uint8Array(modelBuffer),
               delegate,
             },
             runningMode: "VIDEO",
             numHands: 1,
+            minHandDetectionConfidence: 0.6,
+            minHandPresenceConfidence: 0.6,
+            minTrackingConfidence: 0.6,
           });
 
         try {
@@ -146,7 +245,6 @@ export function useMediaPipe(
       } catch (error) {
         console.error("Failed to initialize MediaPipe:", error);
         if (!mounted) return;
-        // 即使极端浏览器不支持 WASM，也不阻塞主页面展示
         setEngineReady(true);
         report(1, "手势引擎已降级跳过", true);
       }
@@ -169,7 +267,7 @@ export function useMediaPipe(
     };
   }, []);
 
-  // 2. 摄像头就绪且引擎就绪后，立即启动手势检测循环（切换摄像头无需重建引擎）
+  // 2. 摄像头就绪且引擎就绪后，立即启动手势检测循环（带时间防抖与平滑）
   useEffect(() => {
     if (!enabled || !engineReady || !videoElement || !handLandmarkerRef.current) {
       if (animationFrameRef.current) {
@@ -180,46 +278,85 @@ export function useMediaPipe(
     }
 
     let cancelled = false;
-    let needsRotation = false;
-    let rotationCanvas: HTMLCanvasElement | null = null;
-    let rotationCtx: CanvasRenderingContext2D | null = null;
     lastVideoTimeRef.current = -1;
 
-    const processGestures = (result: HandLandmarkerResult) => {
+    // 稳定的内部状态机（避免每帧直写 React state 造成抖动）
+    let committedMode: GestureMode = "TREE";
+    let candidateMode: GestureMode = "TREE";
+    let candidateSince = 0;
+    let lastHandSeenAt = 0;
+    let smoothX = 0;
+    let smoothY = 0;
+    let lastCommittedDetected = false;
+    let lastSentX = 0;
+    let lastSentY = 0;
+
+    const processGestures = (
+      result: HandLandmarkerResult,
+      aspect: number,
+      now: number,
+    ) => {
       if (result.landmarks && result.landmarks.length > 0) {
         const lm = result.landmarks[0];
+        lastHandSeenAt = now;
 
-        const x = (lm[9].x - 0.5) * 2;
-        const y = (lm[9].y - 0.5) * 2;
-
-        const thumb = lm[4];
-        const index = lm[8];
-        const wrist = lm[0];
-
-        const pinchDist = Math.hypot(thumb.x - index.x, thumb.y - index.y);
-        const tips = [lm[8], lm[12], lm[16], lm[20]];
-        let avgDist = 0;
-        tips.forEach((t) => {
-          avgDist += Math.hypot(t.x - wrist.x, t.y - wrist.y);
-        });
-        avgDist /= 4;
-
-        let mode: GestureMode;
-        if (pinchDist < 0.05) {
-          mode = "FOCUS";
-        } else if (avgDist < 0.25) {
-          mode = "TREE";
+        const rawX = (lm[9].x - 0.5) * 2;
+        const rawY = (lm[9].y - 0.5) * 2;
+        if (!lastCommittedDetected) {
+          smoothX = rawX;
+          smoothY = rawY;
         } else {
-          mode = "SCATTER";
+          smoothX += (rawX - smoothX) * POS_SMOOTH_ALPHA;
+          smoothY += (rawY - smoothY) * POS_SMOOTH_ALPHA;
         }
 
-        setHandState({ detected: true, x, y, mode });
-      } else {
-        setHandState((prev) => ({
-          ...prev,
-          detected: false,
-          mode: "TREE",
-        }));
+        const rawMode = classifyGesture(lm, aspect, committedMode);
+        if (rawMode !== candidateMode) {
+          candidateMode = rawMode;
+          candidateSince = now;
+        } else if (
+          rawMode !== committedMode &&
+          now - candidateSince >= MODE_CONFIRM_MS
+        ) {
+          committedMode = rawMode;
+        }
+
+        const modeChanged =
+          !lastCommittedDetected ||
+          Math.abs(smoothX - lastSentX) > 0.015 ||
+          Math.abs(smoothY - lastSentY) > 0.015;
+
+        if (modeChanged || rawMode === committedMode) {
+          lastCommittedDetected = true;
+          lastSentX = smoothX;
+          lastSentY = smoothY;
+          setHandState((prev) => {
+            if (
+              prev.detected &&
+              prev.mode === committedMode &&
+              Math.abs(prev.x - smoothX) < 0.01 &&
+              Math.abs(prev.y - smoothY) < 0.01
+            ) {
+              return prev;
+            }
+            return {
+              detected: true,
+              x: smoothX,
+              y: smoothY,
+              mode: committedMode,
+            };
+          });
+        }
+      } else if (lastCommittedDetected && now - lastHandSeenAt > LOST_HAND_GRACE_MS) {
+        lastCommittedDetected = false;
+        committedMode = "TREE";
+        candidateMode = "TREE";
+        candidateSince = now;
+        setHandState((prev) =>
+          !prev.detected && prev.mode === "TREE"
+            ? prev
+            : { ...prev, detected: false, mode: "TREE" },
+        );
       }
     };
 
@@ -237,59 +374,17 @@ export function useMediaPipe(
         return;
       }
 
-      const isPortrait = videoElement.videoHeight > videoElement.videoWidth;
-      if (isPortrait) {
-        if (
-          !rotationCanvas ||
-          rotationCanvas.width !== videoElement.videoHeight ||
-          rotationCanvas.height !== videoElement.videoWidth
-        ) {
-          rotationCanvas = document.createElement("canvas");
-          rotationCtx = rotationCanvas.getContext("2d");
-          if (!rotationCtx) return;
-          rotationCanvas.width = videoElement.videoHeight;
-          rotationCanvas.height = videoElement.videoWidth;
-        }
-        needsRotation = true;
-      } else {
-        needsRotation = false;
-      }
-
       if (videoElement.currentTime !== lastVideoTimeRef.current) {
         lastVideoTimeRef.current = videoElement.currentTime;
+        const now = performance.now();
+        const aspect = videoElement.videoWidth / videoElement.videoHeight;
 
         try {
-          let videoToProcess: HTMLVideoElement | HTMLCanvasElement = videoElement;
-
-          if (needsRotation && rotationCanvas && rotationCtx) {
-            rotationCtx.clearRect(
-              0,
-              0,
-              rotationCanvas.width,
-              rotationCanvas.height,
-            );
-            rotationCtx.save();
-            rotationCtx.translate(
-              rotationCanvas.width / 2,
-              rotationCanvas.height / 2,
-            );
-            rotationCtx.rotate(Math.PI / 2);
-            rotationCtx.drawImage(
-              videoElement,
-              -videoElement.videoWidth / 2,
-              -videoElement.videoHeight / 2,
-              videoElement.videoWidth,
-              videoElement.videoHeight,
-            );
-            rotationCtx.restore();
-            videoToProcess = rotationCanvas;
-          }
-
           const result = handLandmarkerRef.current.detectForVideo(
-            videoToProcess,
-            performance.now(),
+            videoElement,
+            now,
           );
-          processGestures(result);
+          processGestures(result, aspect, now);
         } catch (error) {
           console.warn("[MediaPipe] Detection error:", error);
         }

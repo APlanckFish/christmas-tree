@@ -35,9 +35,14 @@ export default function Home() {
 
   const localVideoRef = useRef<HTMLVideoElement>(null);
   const remoteVideoRef = useRef<HTMLVideoElement>(null);
+  const localStreamRef = useRef<MediaStream | null>(null);
+  const detachLocalListenersRef = useRef<(() => void) | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const stopReceiving = useRef<(() => void) | null>(null);
   const [pairingKey, setPairingKey] = useState("");
+  const [isMobile, setIsMobile] = useState(false);
+  const [hasLocalCamera, setHasLocalCamera] = useState(false);
+  const [facingMode, setFacingMode] = useState<"user" | "environment">("user");
   const [isRemoteCamera, setIsRemoteCamera] = useState(false);
   const isRemoteCameraRef = useRef(false); // 用于在闭包中访问最新状态
   const qrCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -155,6 +160,15 @@ export default function Home() {
       }
     }
     
+    // 区分手机端与桌面端：手机直接调用自身摄像头，不走扫码配对流程
+    const mobile =
+      /Android|iPhone|iPad|iPod|Mobile|HarmonyOS|MicroMessenger/i.test(
+        navigator.userAgent,
+      ) ||
+      (window.matchMedia("(pointer: coarse)").matches &&
+        window.innerWidth <= 900);
+    setIsMobile(mobile);
+
     detectServerAddress();
 
     // 预加载背景音乐（流式进度 + Blob URL，避免播放时二次拉取）
@@ -203,6 +217,9 @@ export default function Home() {
     return () => {
       cancelled = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
+      detachLocalListenersRef.current?.();
+      localStreamRef.current?.getTracks().forEach((t) => t.stop());
+      localStreamRef.current = null;
       closeConnection();
       window.removeEventListener('keydown', handleKeyDown);
     };
@@ -293,59 +310,77 @@ export default function Home() {
     }
   }, [showQRModal, serverIP, detectedIP, roomId, pairingKey]);
 
-  async function startLocalCamera() {
-    try {
-      console.log('[Camera] Starting local camera...');
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { 
-          width: { ideal: 640 }, 
-          height: { ideal: 480 },
-          facingMode: 'user' // 前置摄像头
-        },
-      });
-      
-      if (localVideoRef.current) {
-        localVideoRef.current.srcObject = stream;
-        
-        // 等待视频元素准备好
-        localVideoRef.current.onloadedmetadata = () => {
-          console.log('[Camera] Local camera ready');
-          console.log('[Camera] Local video dimensions:', localVideoRef.current?.videoWidth, 'x', localVideoRef.current?.videoHeight);
-          
-          // 初始化时，如果还没有连接远程摄像头，使用本地摄像头并启用 MediaPipe
-          // 使用 setTimeout 确保视频元素完全准备好
-          setTimeout(() => {
-            if (localVideoRef.current && localVideoRef.current.readyState >= 2 && localVideoRef.current.videoWidth > 0) {
-              // 只有在没有连接远程摄像头时才启用本地摄像头
-              // 注意：这里需要检查当前的 isRemoteCamera 状态，但初始化时应该是 false
-              const currentIsRemote = isRemoteCameraRef.current;
-              if (!currentIsRemote) {
-                setVideoReady(true);
-                console.log('[Camera] Video ready, MediaPipe enabled for local camera');
-              } else {
-                console.log('[Camera] Local camera ready but remote camera is active, MediaPipe not enabled');
-              }
-            } else {
-              console.warn('[Camera] Local video not fully ready yet');
-            }
-          }, 300);
-        };
-        
-        // 确保视频播放
-        localVideoRef.current.oncanplay = () => {
-          console.log('[Camera] Local video can play');
-          localVideoRef.current?.play().catch(err => {
-            console.error('[Camera] Error playing local video:', err);
-          });
-        };
-        
-        localVideoRef.current.onerror = (error) => {
-          console.error('[Camera] Local video error:', error);
-        };
-      }
-    } catch (error) {
-      console.error("Local camera error:", error);
+  async function startLocalCamera(targetFacing: "user" | "environment" = facingMode) {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setHasLocalCamera(false);
+      return;
     }
+
+    try {
+      console.log('[Camera] Starting local camera...', targetFacing);
+      detachLocalListenersRef.current?.();
+      localStreamRef.current?.getTracks().forEach((t) => t.stop());
+      localStreamRef.current = null;
+
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            width: { ideal: 640 },
+            height: { ideal: 480 },
+            facingMode: { ideal: targetFacing },
+          },
+        });
+      } catch {
+        // 部分桌面摄像头不支持 facingMode 约束，自动退回默认视频采集
+        stream = await navigator.mediaDevices.getUserMedia({ video: true });
+      }
+
+      localStreamRef.current = stream;
+      const video = localVideoRef.current;
+      if (!video) return;
+
+      const checkLocalReady = () => {
+        if (video.srcObject !== stream) return;
+        if (video.readyState >= 2 && video.videoWidth > 0) {
+          setHasLocalCamera(true);
+          if (!isRemoteCameraRef.current) {
+            setVideoReady(true);
+          }
+          detachLocalListenersRef.current?.();
+        }
+      };
+
+      const events = ["loadedmetadata", "loadeddata", "canplay", "playing"] as const;
+      for (const evt of events) video.addEventListener(evt, checkLocalReady);
+      const poll = window.setInterval(checkLocalReady, 150);
+      detachLocalListenersRef.current = () => {
+        for (const evt of events) video.removeEventListener(evt, checkLocalReady);
+        clearInterval(poll);
+        detachLocalListenersRef.current = null;
+      };
+
+      video.srcObject = stream;
+      video
+        .play()
+        .then(checkLocalReady)
+        .catch((err) => {
+          console.warn('[Camera] Local video autoplay blocked:', err);
+          checkLocalReady();
+        });
+    } catch (error) {
+      console.warn("[Camera] Local camera unavailable:", error);
+      setHasLocalCamera(false);
+      if (!isRemoteCameraRef.current) {
+        setVideoReady(false);
+      }
+    }
+  }
+
+  function toggleMobileFacing() {
+    const next = facingMode === "user" ? "environment" : "user";
+    setFacingMode(next);
+    startLocalCamera(next);
   }
 
   function closeConnection() {
@@ -569,24 +604,39 @@ export default function Home() {
       </div>
 
       {/* Camera Button - Bottom Floating */}
-      <div className={`camera-button-container ${!allResourcesReady ? 'ui-hidden' : ''}`}>
-        <button className="camera-btn-main" onClick={connectPhoneCamera}>
-          <span className="camera-icon">📱</span>
-          连接手机摄像头
-        </button>
-        {isConnected && (
-          <div style={{ marginTop: '10px', textAlign: 'center' }}>
-            <button 
-              onClick={switchCamera} 
-              className="toggle-control-btn"
-            >
-              切换控制: <span>{isRemoteCamera ? '手机摄像头' : '电脑摄像头'}</span>
+      <div className={`camera-button-container ${uiHidden || !allResourcesReady ? 'ui-hidden' : ''}`}>
+        {isMobile ? (
+          hasLocalCamera ? (
+            <button className="toggle-control-btn mobile-facing-btn" onClick={toggleMobileFacing}>
+              🔄 切换{facingMode === "user" ? "后置" : "前置"}摄像头
             </button>
-          </div>
+          ) : (
+            <button className="camera-btn-main" onClick={() => startLocalCamera(facingMode)}>
+              <span className="camera-icon">📷</span>
+              开启手势摄像头
+            </button>
+          )
+        ) : (
+          <>
+            <button className="camera-btn-main" onClick={connectPhoneCamera}>
+              <span className="camera-icon">📱</span>
+              {isConnected ? '重新连接手机摄像头' : '连接手机摄像头'}
+            </button>
+            {isConnected && hasLocalCamera && (
+              <div style={{ marginTop: '10px', textAlign: 'center' }}>
+                <button
+                  onClick={switchCamera}
+                  className="toggle-control-btn"
+                >
+                  切换控制: <span>{isRemoteCamera ? '手机摄像头' : '电脑摄像头'}</span>
+                </button>
+              </div>
+            )}
+          </>
         )}
       </div>
 
-          {showQRModal && (
+          {!isMobile && showQRModal && (
             <div className="qr-modal" onClick={(e) => {
               if (e.target === e.currentTarget) setShowQRModal(false);
             }}>
@@ -649,9 +699,8 @@ export default function Home() {
             </div>
           )}
 
-      {/* Camera Video Container - 左下角显示摄像头画面（本地或远程） */}
-      {/* 本地摄像头：始终显示；远程摄像头：连接后显示 */}
-      <div className={`remote-video-container ${(isRemoteCamera ? isConnected : true) ? 'active' : ''}`}>
+      {/* Camera Video Container - 仅在当前激活的摄像头实际可用时展示预览小窗 */}
+      <div className={`remote-video-container ${allResourcesReady && (isRemoteCamera ? isConnected : hasLocalCamera) ? 'active' : ''}`}>
         {/* 两路视频各自保留 srcObject；用 opacity 切换而非 display:none，防止浏览器暂停未显示 WebRTC 流的首帧解码 */}
         <video
           ref={localVideoRef}

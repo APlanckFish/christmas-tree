@@ -332,6 +332,15 @@
   color: #000;
 }
 
+.mobile-facing-btn {
+  padding: 10px 18px;
+  border-radius: 999px;
+  font-size: 12px;
+  letter-spacing: 1px;
+  background: rgba(12, 20, 38, 0.72);
+  backdrop-filter: blur(10px);
+}
+
 /* Remote Video Container - 左下角显示手机摄像头画面 */
 .remote-video-container {
   position: fixed;
@@ -394,9 +403,22 @@
     font-size: 12px;
   }
 
-  .video-container {
-    width: 120px;
-    height: 90px;
+  .remote-video-container {
+    width: 104px;
+    height: 140px;
+    bottom: 84px;
+    left: 16px;
+    border-radius: 12px;
+  }
+
+  .camera-button-container {
+    bottom: 24px;
+  }
+
+  .camera-btn-main {
+    padding: 12px 24px;
+    font-size: 12px;
+    letter-spacing: 2px;
   }
 }
 

@@ -4,7 +4,7 @@ import {
   HandLandmarker,
   type HandLandmarkerResult,
 } from "@mediapipe/tasks-vision";
-import { fetchWithProgress, formatMB, supportsWasmSimd } from "~/services/preload";
+import { fetchWithProgress, supportsWasmSimd } from "~/services/preload";
 
 export type GestureMode = "TREE" | "SCATTER" | "FOCUS";
 
@@ -131,7 +131,8 @@ export function useMediaPipe(
     y: 0,
     mode: "TREE",
   });
-  const [engineReady, setEngineReady] = useState(false);
+  const [engine, setEngine] = useState<"loading" | "ready" | "error">("loading");
+  const [status, setStatus] = useState<"idle" | "starting" | "live" | "error">("idle");
 
   const handLandmarkerRef = useRef<HandLandmarker | null>(null);
   const lastVideoTimeRef = useRef(-1);
@@ -174,12 +175,12 @@ export function useMediaPipe(
           const ratio = total > 0 ? Math.min(1, loaded / total) : 0;
           report(
             ratio * 0.85,
-            `下载 AI 手势引擎 (${formatMB(loaded)} / ${formatMB(total)})`,
+            "正在加载手势识别",
             false,
           );
         };
 
-        report(0.02, "准备加载 AI 手势识别引擎…", false);
+        report(0.02, "正在准备手势识别…", false);
 
         const [, modelBuffer] = await Promise.all([
           fetchWithProgress(
@@ -203,20 +204,20 @@ export function useMediaPipe(
         ]);
 
         if (!mounted) return;
-        report(0.88, "正在初始化手势视觉引擎…", false);
+        report(0.88, "正在初始化手势识别", false);
 
         const vision = await FilesetResolver.forVisionTasks("/mediapipe/wasm");
         if (!mounted) return;
 
-        report(0.94, "正在编译手势识别模型…", false);
+        report(0.94, "正在准备手势模型", false);
 
         const isMobileUa =
           /Android|iPhone|iPad|iPod|Mobile|HarmonyOS|MicroMessenger|XWEB/i.test(
             navigator.userAgent,
           );
 
-        const createLandmarker = (delegate: "GPU" | "CPU") =>
-          HandLandmarker.createFromOptions(vision, {
+        const createLandmarker = async (delegate: "GPU" | "CPU") => {
+          const detector = await HandLandmarker.createFromOptions(vision, {
             baseOptions: {
               modelAssetBuffer: new Uint8Array(modelBuffer),
               delegate,
@@ -227,6 +228,19 @@ export function useMediaPipe(
             minHandPresenceConfidence: 0.5,
             minTrackingConfidence: 0.5,
           });
+
+          // Pay the first inference cost before revealing the tree, even without a local camera.
+          const sample = document.createElement("canvas");
+          sample.width = 640;
+          sample.height = 480;
+          try {
+            if (mounted) detector.detectForVideo(sample, 0);
+            return detector;
+          } catch (error) {
+            detector.close();
+            throw error;
+          }
+        };
 
         if (isMobileUa) {
           // 移动端 Three.js 已占用 WebGL2，直接使用 WASM SIMD CPU delegate 避免 WebView/GPU 冲突
@@ -249,14 +263,14 @@ export function useMediaPipe(
         }
 
         handLandmarkerRef.current = landmarker;
-        setEngineReady(true);
+        setEngine("ready");
         console.log("✅ MediaPipe Hand Landmarker preloaded & ready");
-        report(1, "AI 手势识别已就绪", true);
+        report(1, "手势识别已就绪", true);
       } catch (error) {
         console.error("Failed to initialize MediaPipe:", error);
         if (!mounted) return;
-        setEngineReady(true);
-        report(1, "手势引擎已降级跳过", true);
+        setEngine("error");
+        report(1, "手势识别暂时不可用", true);
       }
     };
 
@@ -269,17 +283,14 @@ export function useMediaPipe(
       }
       handLandmarkerRef.current?.close();
       handLandmarkerRef.current = null;
-      if (landmarker && landmarker !== handLandmarkerRef.current) {
-        try {
-          landmarker.close();
-        } catch {}
-      }
     };
   }, []);
 
   // 2. 摄像头就绪且引擎就绪后，立即启动手势检测循环（带时间防抖与平滑）
   useEffect(() => {
-    if (!enabled || !engineReady || !videoElement || !handLandmarkerRef.current) {
+    setHandState({ detected: false, x: 0, y: 0, mode: "TREE" });
+    setStatus(enabled ? "starting" : "idle");
+    if (!enabled || engine !== "ready" || !videoElement || !handLandmarkerRef.current) {
       if (animationFrameRef.current) {
         cancelAnimationFrame(animationFrameRef.current);
         animationFrameRef.current = undefined;
@@ -288,6 +299,7 @@ export function useMediaPipe(
     }
 
     let cancelled = false;
+    let live = false;
     lastVideoTimeRef.current = -1;
     let lastInferAt = 0;
     let lastTimestampMs = 0;
@@ -405,8 +417,17 @@ export function useMediaPipe(
             videoElement,
             ts,
           );
+          if (!live) setStatus("live");
+          live = true;
           processGestures(result, aspect, now);
         } catch (error) {
+          if (live) {
+            lastCommittedDetected = false;
+            candidateMode = committedMode = "TREE";
+            setHandState({ detected: false, x: 0, y: 0, mode: "TREE" });
+          }
+          live = false;
+          setStatus("error");
           console.warn("[MediaPipe] Detection error:", error);
         }
       }
@@ -423,7 +444,7 @@ export function useMediaPipe(
         animationFrameRef.current = undefined;
       }
     };
-  }, [videoElement, enabled, engineReady]);
+  }, [videoElement, enabled, engine]);
 
-  return handState;
+  return { ...handState, status: engine === "error" ? "error" : status };
 }

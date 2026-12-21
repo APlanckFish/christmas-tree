@@ -1,9 +1,8 @@
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
-import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
-import { crown, polar, random, scatterPoint } from "./layout";
-import { gilt } from "./ornaments";
+import { crown, polar, scatterPoint } from "./layout";
+
 
 const remoteUrls = [
   "https://cos-1254079141.cos.ap-shanghai.myqcloud.com/picture/wedding/a_%2814%29%20%E6%8B%B7%E8%B4%9D.jpg",
@@ -19,8 +18,51 @@ const remoteUrls = [
 ];
 
 const defaultPhotos = remoteUrls.map(
-  (item) => item + "?imageView2/2/q/30/format/jpg",
+  (item) => item + "?imageView2/2/w/1920/h/1920/q/92/format/jpg",
 );
+
+// Four mitred rails, with the grain running along each edge.
+function walnut() {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 1024;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "#66351e";
+  ctx.fillRect(0, 0, 1024, 1024);
+  ctx.translate(512, 512);
+  for (let side = 0; side < 4; side++) {
+    ctx.rotate(Math.PI / 2);
+    ctx.save();
+    ctx.translate(-512, -512);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(1024, 0);
+    ctx.lineTo(512, 512);
+    ctx.clip();
+    const bevel = ctx.createLinearGradient(0, 0, 0, 44);
+    bevel.addColorStop(0, "#522810");
+    bevel.addColorStop(0.19, "#d39159");
+    bevel.addColorStop(0.24, "#935028");
+    bevel.addColorStop(0.76, "#ac6838");
+    bevel.addColorStop(0.85, "#6c3219");
+    bevel.addColorStop(0.91, "#c7864d");
+    bevel.addColorStop(1, "#592d19");
+    ctx.fillStyle = bevel;
+    ctx.fillRect(0, 0, 1024, 512);
+    for (let i = 0; i < 160; i++) {
+      const y = Math.random() * 105;
+      ctx.strokeStyle = i % 3 ? "#37150544" : "#ffd39a42";
+      ctx.lineWidth = 0.4 + Math.random() * 1.7;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.bezierCurveTo(360, y + 12 * Math.sin(y / 9), 680, y - 7, 1024, y + 5 * Math.random());
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  return new THREE.MeshBasicMaterial({ map, toneMapped: false });
+}
 
 interface Photo {
   frame: THREE.Group;
@@ -38,8 +80,6 @@ export function memories(
   // defocused world. No depth prepass or additional work in tree mode.
   const foreground = new THREE.Scene();
   foreground.environment = environment;
-  const portrait = new RenderPass(foreground, camera);
-  portrait.clear = false;
   const blur = new ShaderPass({
     uniforms: {
       tDiffuse: { value: null },
@@ -72,9 +112,28 @@ export function memories(
   let disposed = false;
   let selected: Photo | undefined;
   const loader = new THREE.TextureLoader();
-  const brass = gilt();
-  const paper = new THREE.MeshBasicMaterial({ color: 0xffefcc });
+  const wood = walnut();
+  const remaining: Photo[] = [];
+  const sources = new Set<string>();
+  let last: Photo | undefined;
+  function drawPhoto() {
+    if (!photos.length) return;
+    if (!remaining.length) remaining.push(...photos);
+    let count = remaining.length;
+    // Exclude the last print on the first draw of the next round.
+    if (count > 1 && last && remaining.includes(last)) {
+      remaining.splice(remaining.indexOf(last), 1);
+      remaining.push(last);
+      count--;
+    }
+    const index = Math.floor(Math.random() * count);
+    last = remaining.splice(index, 1)[0];
+    return last;
+  }
+  const paper = new THREE.MeshBasicMaterial({ color: 0xfaf7f0, toneMapped: false });
   function load(url: string) {
+    if (sources.has(url)) return;
+    sources.add(url);
     loader.load(url, (texture) => {
       if (disposed) {
         texture.dispose();
@@ -86,16 +145,16 @@ export function memories(
         h = Math.min(1, 1 / aspect);
       const frame = new THREE.Group();
       const backing = new THREE.Mesh(
-        new RoundedBoxGeometry(w + 0.16, h + 0.16, 0.054, 2, 0.022),
-        brass,
+        new RoundedBoxGeometry(w + 0.16, h + 0.16, 0.054, 2, 0.008),
+        wood,
       );
       const mat = new THREE.Mesh(
-        new THREE.PlaneGeometry(w + 0.09, h + 0.09),
+        new THREE.PlaneGeometry(w + 0.052, h + 0.052),
         paper,
       );
       const print = new THREE.Mesh(
         new THREE.PlaneGeometry(w, h),
-        new THREE.MeshBasicMaterial({ map: texture }),
+        new THREE.MeshBasicMaterial({ map: texture, toneMapped: false }),
       );
       mat.position.z = 0.03;
       print.position.z = 0.034;
@@ -109,8 +168,10 @@ export function memories(
       );
       frame.position.copy(tree);
       frame.quaternion.copy(rotation);
-      photos.push({ frame, tree, end: scatterPoint(), rotation });
-    });
+      const photo = { frame, tree, end: scatterPoint(), rotation };
+      photos.push(photo);
+      remaining.push(photo);
+    }, undefined, () => sources.delete(url));
   }
   const upload = (event: Event) => load((event as CustomEvent).detail.imageUrl);
   window.addEventListener("add-photo", upload);
@@ -121,11 +182,18 @@ export function memories(
   const target = new THREE.Vector3();
   return {
     blur,
-    portrait,
+    // Draw to the sRGB canvas after OutputPass so ACES only grades the scene.
+    renderPortrait(renderer: THREE.WebGLRenderer) {
+      if (!blur.enabled) return;
+      const autoClear = renderer.autoClear;
+      renderer.autoClear = false;
+      renderer.clearDepth();
+      renderer.render(foreground, camera);
+      renderer.autoClear = autoClear;
+    },
     update(spread: number, focus: boolean, aspect: number, dt: number) {
       if (!focus) selected = undefined;
-      else if (!selected)
-        selected = photos[Math.floor(random() * photos.length)];
+      else selected ??= drawPhoto();
       // Compensate for the parent's motion before interpolating toward the
       // lens. Otherwise the enlarged frame trails the centre while rotating.
       delta.copy(face).invert();
@@ -157,7 +225,7 @@ export function memories(
           defocus = Math.max(defocus, THREE.MathUtils.smoothstep(z, 29, 46));
         } else if (frame.parent !== parent) parent.add(frame);
       }
-      blur.enabled = portrait.enabled = defocus > 0;
+      blur.enabled = defocus > 0;
       blur.uniforms.radius.value.set(
         (0.006 * defocus) / aspect,
         0.006 * defocus,
@@ -168,7 +236,8 @@ export function memories(
       for (const { frame } of photos)
         if (frame.parent !== parent) parent.add(frame);
       window.removeEventListener("add-photo", upload);
-      brass.dispose();
+      wood.map?.dispose();
+      wood.dispose();
       paper.dispose();
     },
   };

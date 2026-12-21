@@ -2,7 +2,7 @@ import type { LinksFunction, MetaFunction } from "react-router";
 import { useState, useRef, useEffect, useCallback } from "react";
 import { receiveCamera } from "~/services/cameraLink";
 import { cameraToken } from "~/services/cameraRelay";
-import { fetchWithProgress, formatMB } from "~/services/preload";
+import { fetchWithProgress } from "~/services/preload";
 import QRCode from "qrcode";
 import ChristmasTree from "~/components/ChristmasTree";
 import LoadingScreen from "~/components/LoadingScreen";
@@ -17,8 +17,8 @@ export const links: LinksFunction = () => [
 
 export const meta: MetaFunction = () => {
   return [
-    { title: "Merry Christmas 🎄" },
-    { name: "description", content: "Interactive 3D Christmas Tree with Gesture Control" },
+    { title: "圣诞快乐 🎄" },
+    { name: "description", content: "用手势点亮圣诞树，捏合手指查看照片。" },
   ];
 };
 
@@ -44,9 +44,7 @@ export default function Home() {
   const [hasLocalCamera, setHasLocalCamera] = useState(false);
   const [facingMode, setFacingMode] = useState<"user" | "environment">("user");
   const [isRemoteCamera, setIsRemoteCamera] = useState(false);
-  const isRemoteCameraRef = useRef(false); // 用于在闭包中访问最新状态
   const qrCanvasRef = useRef<HTMLCanvasElement>(null);
-  const [videoReady, setVideoReady] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const bgmRef = useRef<HTMLAudioElement>(null);
 
@@ -54,12 +52,11 @@ export default function Home() {
   const [sceneReady, setSceneReady] = useState(false);
   const [bgmProgress, setBgmProgress] = useState(0);
   const [bgmReady, setBgmReady] = useState(false);
-  const [bgmDetail, setBgmDetail] = useState("等待缓冲背景音乐…");
   const [bgmUrl, setBgmUrl] = useState<string>("");
   const [mediaPipeStatus, setMediaPipeStatus] = useState<MediaPipeLoadStatus>({
     progress: 0,
     ready: false,
-    detail: "准备加载 AI 手势识别引擎…",
+    detail: "正在准备手势识别…",
   });
   const [loaderFadingOut, setLoaderFadingOut] = useState(false);
   const [loaderMounted, setLoaderMounted] = useState(true);
@@ -83,16 +80,16 @@ export default function Home() {
       );
 
   const loadingStatusText = allResourcesReady
-    ? "全部资源已就绪，即将点亮圣诞树 ✨"
+    ? "圣诞树已点亮"
     : !sceneReady
-      ? "正在构建 3D 圣诞树与针叶光影…"
+      ? "正在装点圣诞树"
       : !mediaPipeStatus.ready
         ? mediaPipeStatus.detail
-        : bgmDetail;
+        : "正在准备圣诞音乐";
 
   const handState = useMediaPipe(
     isRemoteCamera ? remoteVideoRef.current : localVideoRef.current,
-    videoReady, // 视频准备好时启用 MediaPipe（引擎已在加载页预先初始化完毕）
+    isRemoteCamera ? isConnected : hasLocalCamera,
     handleMediaPipeLoad,
   );
 
@@ -176,14 +173,9 @@ export default function Home() {
     let objectUrl: string | null = null;
     fetchWithProgress(
       "/bgm.mp3",
-      ({ loaded, total, ratio }) => {
+      ({ ratio }) => {
         if (cancelled) return;
         setBgmProgress(ratio);
-        setBgmDetail(
-          total > 0
-            ? `缓冲圣诞背景音乐 (${formatMB(loaded)} / ${formatMB(total)})`
-            : "缓冲圣诞背景音乐…",
-        );
       },
       { cache: "force-cache" },
     )
@@ -194,7 +186,6 @@ export default function Home() {
         );
         setBgmUrl(objectUrl);
         setBgmProgress(1);
-        setBgmDetail("圣诞音乐已就绪");
         setBgmReady(true);
       })
       .catch((err) => {
@@ -202,7 +193,6 @@ export default function Home() {
         if (cancelled) return;
         setBgmUrl("/bgm.mp3");
         setBgmProgress(1);
-        setBgmDetail("圣诞音乐已就绪");
         setBgmReady(true);
       });
 
@@ -344,9 +334,6 @@ export default function Home() {
         if (video.srcObject !== stream) return;
         if (video.readyState >= 2 && video.videoWidth > 0) {
           setHasLocalCamera(true);
-          if (!isRemoteCameraRef.current) {
-            setVideoReady(true);
-          }
           detachLocalListenersRef.current?.();
         }
       };
@@ -375,9 +362,6 @@ export default function Home() {
     } catch (error) {
       console.warn("[Camera] Local camera unavailable:", error);
       setHasLocalCamera(false);
-      if (!isRemoteCameraRef.current) {
-        setVideoReady(false);
-      }
     }
   }
 
@@ -400,10 +384,7 @@ export default function Home() {
     setIsConnecting(false);
     setConnectionStatus(remote ? "connected" : "disconnected");
     if (remote) setShowQRModal(false);
-    isRemoteCameraRef.current = remote;
     setIsRemoteCamera(remote);
-    const video = remote ? remoteVideoRef.current : localVideoRef.current;
-    setVideoReady(!!video && video.readyState >= 2 && video.videoWidth > 0);
   }
 
   function connectPhoneCamera() {
@@ -495,39 +476,7 @@ export default function Home() {
   }
 
   function switchCamera() {
-    const newIsRemote = !isRemoteCamera;
-    console.log('[Camera] Switching camera:', newIsRemote ? 'remote' : 'local');
-    
-    setVideoReady(false); // 切换时重置状态
-    setIsRemoteCamera(newIsRemote);
-    isRemoteCameraRef.current = newIsRemote; // 同步更新 ref
-    
-    // 等待切换完成后重新启用 MediaPipe
-    setTimeout(() => {
-      const video = newIsRemote ? remoteVideoRef.current : localVideoRef.current;
-      console.log('[Camera] Checking video after switch:', {
-        isRemote: newIsRemote,
-        videoExists: !!video,
-        readyState: video?.readyState,
-        videoWidth: video?.videoWidth,
-        videoHeight: video?.videoHeight
-      });
-      
-      if (video && video.readyState >= 2 && video.videoWidth > 0) {
-        setVideoReady(true);
-        console.log('[Camera] Switched camera, MediaPipe enabled');
-      } else {
-        console.warn('[Camera] Video not ready after switch, waiting...');
-        // 如果视频还没准备好，再等待一下
-        setTimeout(() => {
-          const checkVideo = newIsRemote ? remoteVideoRef.current : localVideoRef.current;
-          if (checkVideo && checkVideo.readyState >= 2 && checkVideo.videoWidth > 0) {
-            setVideoReady(true);
-            console.log('[Camera] Video ready after retry, MediaPipe enabled');
-          }
-        }, 500);
-      }
-    }, 200);
+    setIsRemoteCamera(remote => !remote);
   }
 
   function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
@@ -550,6 +499,8 @@ export default function Home() {
     }
   }
 
+  const focusing = handState.mode === "FOCUS";
+  const hideControls = uiHidden || focusing || !allResourcesReady;
   return (
     <div className="app-container">
       <ChristmasTree 
@@ -564,11 +515,6 @@ export default function Home() {
           progress={totalProgress}
           statusText={loadingStatusText}
           fadingOut={loaderFadingOut}
-          steps={[
-            { key: "scene", label: "3D 圣诞树", ready: sceneReady },
-            { key: "bgm", label: "圣诞音乐", ready: bgmReady },
-            { key: "ai", label: "AI 手势引擎", ready: mediaPipeStatus.ready },
-          ]}
         />
       )}
 
@@ -576,24 +522,26 @@ export default function Home() {
       <audio ref={bgmRef} src={bgmUrl || undefined} loop />
 
       {/* Title Overlay */}
-      <div className={`ui-layer ${uiHidden || !allResourcesReady ? 'ui-hidden' : ''}`}>
-        <h1 className="title">Merry Christmas 小秋秋</h1>
+      <div className={`ui-layer ${hideControls ? 'ui-hidden' : ''}`}>
+        <h1 className="title">圣诞快乐</h1>
         <div className="gesture-hint">
           {handState.detected ? (
             <span className="gesture-mode">
-              {handState.mode === 'TREE' && '🎄 Tree Mode'}
-              {handState.mode === 'SCATTER' && '✨ Scatter Mode'}
-              {handState.mode === 'FOCUS' && '🔍 Focus Mode'}
+              {handState.mode === 'TREE' && '🎄 圣诞树模式'}
+              {handState.mode === 'SCATTER' && '✨ 散开模式'}
             </span>
           ) : (
-            <span className="gesture-waiting">Show your hand to control</span>
+            <span className="gesture-waiting">{handState.status === "error" ? "手势识别不可用，请刷新重试"
+                : handState.status === "starting" ? "正在识别首帧…"
+                : handState.status === "idle" ? "请开启摄像头或连接手机"
+                : "举起手掌试试"}</span>
           )}
         </div>
         
         {/* Upload Button */}
         <div className="upload-wrapper">
           <label className="upload-btn">
-            Add Memories
+            添加照片
             <input 
               ref={fileInputRef}
               type="file" 
@@ -603,12 +551,12 @@ export default function Home() {
               style={{ display: 'none' }}
             />
           </label>
-          <div className="hint-text">Press 'H' to Hide Controls</div>
+          {!isMobile && <div className="hint-text">按 H 键隐藏或显示控件</div>}
         </div>
       </div>
 
       {/* Camera Button - Bottom Floating */}
-      <div className={`camera-button-container ${uiHidden || !allResourcesReady ? 'ui-hidden' : ''}`}>
+      <div className={`camera-button-container ${hideControls ? 'ui-hidden' : ''}`}>
         {isMobile ? (
           hasLocalCamera ? (
             <button className="toggle-control-btn mobile-facing-btn" onClick={toggleMobileFacing}>
@@ -632,7 +580,7 @@ export default function Home() {
                   onClick={switchCamera}
                   className="toggle-control-btn"
                 >
-                  切换控制: <span>{isRemoteCamera ? '手机摄像头' : '电脑摄像头'}</span>
+                  切换摄像头，当前使用<span>{isRemoteCamera ? '手机摄像头' : '电脑摄像头'}</span>
                 </button>
               </div>
             )}
@@ -645,20 +593,20 @@ export default function Home() {
               if (e.target === e.currentTarget) setShowQRModal(false);
             }}>
               <div className="qr-content">
-                <h3>Connect Phone Camera</h3>
+                <h3>连接手机摄像头</h3>
                 
                 <div className="connection-status">
                   <div className="status-text">
-                    {connectionStatus === "connecting" && "🔄 Waiting for connection..."}
-                    {connectionStatus === "signaling" && "📡 Connecting to phone..."}
-                    {connectionStatus === "connected" && "✅ Phone connected! 📱"}
-                    {connectionStatus === "error" && "❌ Connection failed"}
+                    {connectionStatus === "connecting" && "🔄 等待手机扫码…"}
+                    {connectionStatus === "signaling" && "📡 正在连接手机…"}
+                    {connectionStatus === "connected" && "✅ 手机已连接 📱"}
+                    {connectionStatus === "error" && "❌ 连接失败，请刷新二维码重试"}
                   </div>
                   <div className="room-display">{roomId}</div>
                 </div>
                 
                 <div className="ip-config">
-                  <label className="ip-label">Server IP Configuration</label>
+                  <label className="ip-label">服务器地址</label>
                   <input
                     type="text"
                     value={serverIP}
@@ -671,10 +619,10 @@ export default function Home() {
                     className="ip-input"
                     placeholder={detectedIP || "192.168.1.100"}
                   />
-                  <div className="ip-hint">Enter your server's IP address. Leave empty to use current host.</div>
+                  <div className="ip-hint">填写电脑的局域网地址，留空则使用当前地址。</div>
                   
                   <button className="update-btn" onClick={connectPhoneCamera}>
-                    Update QR Code
+                    更新二维码
                   </button>
                 </div>
                 
@@ -682,9 +630,9 @@ export default function Home() {
                   <canvas ref={qrCanvasRef}></canvas>
                 </div>
                 <p className="connection-url">
-                  <strong>Room Code:</strong> {roomId}<br />
+                  <strong>房间号：</strong> {roomId}<br />
                   <small>
-                    Server: {(() => {
+                    服务器：{(() => {
                       const ip = serverIP.trim() || detectedIP || window.location.hostname;
                       const httpPort = window.location.port || import.meta.env.VITE_HTTP_PORT || (window.location.protocol === 'https:' ? '443' : '8080');
                       return httpPort && httpPort !== '443' && httpPort !== '80' 
@@ -694,17 +642,17 @@ export default function Home() {
                   </small>
                 </p>
                 <button className="update-btn" onClick={connectPhoneCamera}>
-                  🔄 Refresh QR
+                  🔄 刷新二维码
                 </button>
                 <button className="close-btn" onClick={() => setShowQRModal(false)}>
-                  Close
+                  关闭
                 </button>
               </div>
             </div>
           )}
 
       {/* Camera Video Container - 仅在当前激活的摄像头实际可用时展示预览小窗 */}
-      <div className={`remote-video-container ${allResourcesReady && (isRemoteCamera ? isConnected : hasLocalCamera) ? 'active' : ''}`}>
+      <div className={`remote-video-container ${allResourcesReady && !focusing && (isRemoteCamera ? isConnected : hasLocalCamera) ? 'active' : ''}`}>
         {/* 两路视频各自保留 srcObject；用 opacity 切换而非 display:none，防止浏览器暂停未显示 WebRTC 流的首帧解码 */}
         <video
           ref={localVideoRef}

@@ -10,7 +10,7 @@ export const links: LinksFunction = () => [
 
 export const meta: MetaFunction = () => {
   return [
-    { title: "Phone Camera - Christmas Tree" },
+    { title: "手机摄像头 · 圣诞树" },
     { name: "viewport", content: "width=device-width, initial-scale=1" },
   ];
 };
@@ -19,7 +19,7 @@ export default function PhoneCamera() {
   const [searchParams] = useSearchParams();
   const roomId = searchParams.get("room");
 
-  const [status, setStatus] = useState("Initializing...");
+  const [status, setStatus] = useState("正在初始化…");
   const [error, setError] = useState("");
   const [isStreaming, setIsStreaming] = useState(false);
   const [connectionState, setConnectionState] = useState<RTCPeerConnectionState>("new");
@@ -35,7 +35,7 @@ export default function PhoneCamera() {
 
   useEffect(() => {
     if (!roomId) {
-      setError("No room ID provided. Please scan QR code again.");
+      setError("缺少房间号，请重新扫描电脑上的二维码。");
       return;
     }
 
@@ -55,7 +55,7 @@ export default function PhoneCamera() {
     setConnectionState("new");
     setIceConnectionState("new");
     try {
-      setStatus("Requesting camera permission...");
+      setStatus("正在请求摄像头权限…");
 
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
@@ -75,21 +75,19 @@ export default function PhoneCamera() {
         videoRef.current.play().catch(() => {});
       }
 
-      setStatus("Camera ready! Connecting...");
+      setStatus("摄像头已就绪，正在连接电脑…");
       await setupConnection();
     } catch (err: any) {
       if (attempt !== active.current) return;
       console.error("Camera error:", err);
-      let errorMsg = "Camera error: ";
+      let errorMsg = "无法启动摄像头，请检查浏览器权限后重试。";
 
       if (err.name === "NotAllowedError") {
-        errorMsg = "Camera permission denied. Please allow camera access.";
+        errorMsg = "摄像头权限已被拒绝，请在浏览器设置中允许访问摄像头。";
       } else if (err.name === "NotFoundError") {
-        errorMsg = "No camera found on this device.";
+        errorMsg = "未检测到摄像头。";
       } else if (err.name === "NotReadableError") {
-        errorMsg = "Camera is already in use by another application.";
-      } else {
-        errorMsg += err.message;
+        errorMsg = "摄像头可能被其他应用占用，请关闭相关应用后重试。";
       }
 
       setError(errorMsg);
@@ -144,7 +142,7 @@ export default function PhoneCamera() {
       }
       ws.onopen = () => {
         if (wsRef.current !== ws || !streamRef.current || !videoRef.current) return;
-        setStatus("WebSocket connected, setting up WebRTC...");
+        setStatus("已连接服务器，正在建立视频连接…");
         const token = new URLSearchParams(window.location.hash.slice(1)).get("key") ?? "";
         stopSending.current = sendCamera(ws, streamRef.current, videoRef.current, token, {
           state(state, ice) {
@@ -157,16 +155,16 @@ export default function PhoneCamera() {
             setRelaying(relay);
             setConnectionState("connected");
             setIsStreaming(true);
-            setStatus(relay ? "✅ 已通过加密中继传输视频" : "✅ Connected! Streaming video...");
+            setStatus(relay ? "✅ 已通过加密中继传输视频" : "✅ 已连接电脑，正在传输画面…");
           },
           failure,
         });
       };
-      ws.onerror = () => failure("WebSocket connection failed. Please retry.");
-      ws.onclose = () => failure("Connection closed. Please retry.");
+      ws.onerror = () => failure("无法连接服务器，请检查网络后重试。");
+      ws.onclose = () => failure("连接已断开，请重试。");
     } catch (error) {
       cleanup();
-      setError("Failed to create WebSocket connection.");
+      setError("无法建立连接，请重新扫码。");
     }
   }
 
@@ -187,12 +185,12 @@ export default function PhoneCamera() {
     setRelaying(false);
     setConnectionState("closed");
     setIceConnectionState("closed");
-    setStatus("Streaming stopped");
+    setStatus("已停止传输画面");
     setIsStreaming(false);
 
     const attempt = active.current;
     setTimeout(() => {
-      if (attempt === active.current && confirm("Start streaming again?")) {
+      if (attempt === active.current && confirm("要重新传输摄像头画面吗？")) {
         initializeCamera();
       }
     }, 1000);
@@ -200,18 +198,18 @@ export default function PhoneCamera() {
 
   return (
     <div className="phone-camera-container">
-      <h2>🎄 Christmas Tree Camera 🎄</h2>
+      <h2>🎄 圣诞树摄像头 🎄</h2>
 
       {/* 连接状态信息 */}
       <div className="connection-info">
         <div className="info-item">
-          <span className="info-label">房间ID:</span>
-          <span className="info-value">{roomId || "N/A"}</span>
+          <span className="info-label">房间号</span>
+          <span className="info-value">{roomId || "暂无"}</span>
         </div>
         <div className="info-item">
-          <span className="info-label">连接状态:</span>
+          <span className="info-label">连接状态</span>
           <span className={`info-value status-${connectionState}`}>
-            {connectionState === "new" && "🔄 新建"}
+            {connectionState === "new" && "等待连接"}
             {connectionState === "connecting" && "🔄 连接中"}
             {connectionState === "connected" && "✅ 已连接"}
             {connectionState === "disconnected" && "❌ 已断开"}
@@ -220,9 +218,9 @@ export default function PhoneCamera() {
           </span>
         </div>
         <div className="info-item">
-          <span className="info-label">ICE 状态:</span>
+          <span className="info-label">直连状态</span>
           <span className={`info-value status-${relaying ? "connected" : iceConnectionState}`}>
-            {iceConnectionState === "new" && "🔄 新建"}
+            {iceConnectionState === "new" && "等待连接"}
             {iceConnectionState === "checking" && "🔍 检查中"}
             {iceConnectionState === "connected" && "✅ 已连接"}
             {iceConnectionState === "completed" && "✅ 完成"}
@@ -237,7 +235,7 @@ export default function PhoneCamera() {
       <div className="video-wrapper">
         <video ref={videoRef} autoPlay playsInline muted />
         <div className="video-overlay">
-          <div className="room-badge">Room: {roomId}</div>
+          <div className="room-badge">房间号：{roomId}</div>
           <div className={`connection-indicator ${isStreaming ? 'connected' : ''}`}>
             {isStreaming ? '📡' : '⏳'}
           </div>
@@ -255,12 +253,12 @@ export default function PhoneCamera() {
       <div className="controls">
         {isStreaming && (
           <button onClick={stopStreaming} className="control-btn">
-            Stop Streaming
+            停止传输
           </button>
         )}
         {error && (
           <button onClick={initializeCamera} className="control-btn retry">
-            🔄 Retry
+            🔄 重试
           </button>
         )}
       </div>

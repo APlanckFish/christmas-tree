@@ -85,7 +85,6 @@ export function createScene(
   const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.245, 0.24, 1.28);
   if (hdr) composer.addPass(bloom);
   composer.addPass(photos.blur);
-  composer.addPass(photos.portrait);
   composer.addPass(new OutputPass());
 
   function resize() {
@@ -155,6 +154,7 @@ export function createScene(
     photos.update(spread, mode === "FOCUS", camera.aspect, dt);
     scene.backgroundIntensity = 1 - 0.72 * focus;
     composer.render(dt);
+    photos.renderPortrait(renderer);
     if (!started && textureReady) {
       started = true;
       ready();

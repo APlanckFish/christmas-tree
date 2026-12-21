@@ -7,7 +7,7 @@ import { useLocation } from "react-router";
 import type { MetaFunction } from "react-router";
 
 export const meta: MetaFunction = () => {
-  return [{ title: "404 - Page Not Found" }];
+  return [{ title: "404 · 找不到页面" }];
 };
 
 export default function NotFound() {
@@ -39,10 +39,10 @@ export default function NotFound() {
     >
       <h1 style={{ fontSize: "6rem", margin: 0 }}>404</h1>
       <h2 style={{ fontSize: "2rem", marginTop: "1rem" }}>
-        🎄 Oops! Page Not Found
+        🎄 找不到页面
       </h2>
       <p style={{ fontSize: "1.2rem", marginTop: "1rem", opacity: 0.9 }}>
-        The page <code>{location.pathname}</code> doesn't exist.
+        页面 <code>{location.pathname}</code> 不存在。
       </p>
       <a
         href="/"
@@ -64,7 +64,7 @@ export default function NotFound() {
           e.currentTarget.style.transform = "scale(1)";
         }}
       >
-        🏠 Back to Home
+        🏠 返回首页
       </a>
     </div>
   );

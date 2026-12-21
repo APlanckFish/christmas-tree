@@ -32,7 +32,7 @@
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;
-  font-family: 'Cinzel', 'Times New Roman', serif;
+  font-family: "Songti SC", "STSong", "SimSun", serif;
   opacity: 0.9;
   text-transform: uppercase;
 }
@@ -73,7 +73,7 @@
   cursor: pointer;
   text-transform: uppercase;
   letter-spacing: 3px;
-  font-size: 10px;
+  font-size: 14px;
   transition: all 0.4s;
   display: inline-block;
   backdrop-filter: blur(5px);
@@ -87,7 +87,7 @@
 
 .hint-text {
   color: rgba(212, 175, 55, 0.5);
-  font-size: 9px;
+  font-size: 12px;
   margin-top: 8px;
   letter-spacing: 1px;
   text-transform: uppercase;
@@ -95,6 +95,7 @@
 
 /* UI Hidden State */
 .ui-hidden {
+  visibility: hidden;
   opacity: 0;
   pointer-events: none !important;
 }
@@ -265,7 +266,7 @@
     0 0 0 1px rgba(255, 255, 255, 0.1) inset;
   position: relative;
   overflow: hidden;
-  font-family: 'Cinzel', 'Times New Roman', serif;
+  font-family: "Songti SC", "STSong", "SimSun", serif;
 }
 
 .camera-btn-main::before {
@@ -422,7 +423,7 @@
   }
 }
 
-/* Luxury Winter-Night Preloader */
+/* Winter lights */
 .preload-overlay {
   position: fixed;
   inset: 0;
@@ -432,7 +433,7 @@
   justify-content: center;
   padding: 24px;
   background:
-    radial-gradient(circle at 50% 32%, rgba(24, 48, 96, 0.96) 0%, rgba(7, 15, 34, 0.99) 56%, #02050d 100%);
+    radial-gradient(circle at 50% 46%, rgba(24, 48, 96, 0.96) 0%, rgba(7, 15, 34, 0.99) 56%, #02050d 100%);
   opacity: 1;
   transform: scale(1);
   transition:
@@ -475,233 +476,56 @@
 
 .preload-card {
   position: relative;
-  width: 100%;
-  max-width: 440px;
-  padding: 40px 34px 34px;
-  border-radius: 22px;
-  background: linear-gradient(
-    160deg,
-    rgba(16, 28, 54, 0.82) 0%,
-    rgba(9, 16, 32, 0.9) 100%
-  );
-  border: 1px solid rgba(227, 191, 102, 0.28);
-  box-shadow:
-    0 24px 80px rgba(0, 0, 0, 0.65),
-    0 0 60px rgba(212, 175, 55, 0.12),
-    inset 0 1px 0 rgba(255, 244, 206, 0.16);
-  backdrop-filter: blur(18px);
+  width: min(100%, 380px);
   text-align: center;
-}
-
-.preload-emblem {
-  position: relative;
-  width: 74px;
-  height: 82px;
-  margin: 0 auto 18px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.preload-emblem-glow {
-  position: absolute;
-  inset: 6px;
-  border-radius: 50%;
-  background: radial-gradient(circle, rgba(252, 226, 148, 0.35) 0%, transparent 70%);
-  filter: blur(10px);
-  animation: preloadBreath 2.8s ease-in-out infinite;
-}
-
-@keyframes preloadBreath {
-  0%, 100% {
-    opacity: 0.55;
-    transform: scale(0.92);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.12);
-  }
+  color: #fff4d9;
 }
 
 .preload-tree-svg {
-  position: relative;
-  width: 68px;
-  height: 76px;
-  filter: drop-shadow(0 0 12px rgba(243, 207, 122, 0.45));
-}
-
-.preload-star {
-  transform-origin: 40px 15px;
-  animation: preloadStarPulse 2.4s ease-in-out infinite;
-}
-
-@keyframes preloadStarPulse {
-  0%, 100% {
-    opacity: 0.85;
-    transform: scale(0.95);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.08);
-  }
+  width: clamp(54px, 10vh, 88px);
+  filter: drop-shadow(0 0 12px #ffcf7655);
 }
 
 .preload-title {
-  margin: 0;
-  font-family: 'Cinzel', 'Didot', 'Bodoni MT', 'Georgia', 'Times New Roman', serif;
-  font-size: 30px;
-  font-weight: 400;
-  letter-spacing: 5px;
-  text-transform: uppercase;
-  background: linear-gradient(180deg, #fffdf4 0%, #f7d98b 58%, #cf9d3a 100%);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
+  margin: 16px 0 6px;
+  font: 400 clamp(30px, 8vw, 46px) "Songti SC", "STSong", "SimSun", serif;
+  letter-spacing: 0.16em;
+  text-indent: 0.16em;
 }
 
-.preload-subtitle {
-  margin: 8px 0 28px;
-  font-size: 13px;
-  letter-spacing: 2px;
-  color: rgba(245, 224, 166, 0.72);
+.preload-lights {
+  width: 100%;
+  overflow: visible;
 }
 
-.preload-meter-header {
+.preload-lights .bulb {
+  fill: #3e5671;
+  transition: fill 200ms, filter 240ms;
+}
+
+.preload-lights .lit {
+  fill: #fff7dc;
+  filter: drop-shadow(0 0 3px #ffce74) drop-shadow(0 0 8px #ffaf40);
+}
+
+.preload-caption {
+  margin-top: 22px;
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 10px;
-}
-
-.preload-status-text {
-  font-size: 12px;
-  color: rgba(246, 231, 189, 0.82);
-  letter-spacing: 0.5px;
-  text-align: left;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  justify-content: center;
+  gap: 14px;
+  font: 13px/1.6 system-ui, sans-serif;
+  letter-spacing: 0.12em;
+  color: #c3d3e6;
 }
 
 .preload-percent {
-  font-family: 'Cinzel', 'Georgia', serif;
-  font-size: 16px;
-  font-weight: 600;
   font-variant-numeric: tabular-nums;
-  color: #fce8a8;
-  flex-shrink: 0;
+  color: #ffdb97;
+  letter-spacing: 0.04em;
 }
 
-.preload-bar-track {
-  position: relative;
-  height: 8px;
-  width: 100%;
-  border-radius: 999px;
-  background: rgba(255, 245, 214, 0.08);
-  border: 1px solid rgba(212, 175, 55, 0.24);
-  overflow: visible;
-  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.55);
-}
-
-.preload-bar-fill {
-  position: relative;
-  height: 100%;
-  border-radius: 999px;
-  background: linear-gradient(90deg, #b58325 0%, #e7be5e 55%, #fff0b8 100%);
-  box-shadow: 0 0 16px rgba(247, 213, 122, 0.55);
-  transition: width 0.26s cubic-bezier(0.22, 1, 0.36, 1);
-  overflow: hidden;
-}
-
-.preload-bar-shimmer {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(255, 255, 255, 0.45) 50%,
-    transparent 100%
-  );
-  transform: translateX(-100%);
-  animation: preloadShimmer 1.8s ease-in-out infinite;
-}
-
-@keyframes preloadShimmer {
-  100% {
-    transform: translateX(100%);
-  }
-}
-
-.preload-bar-dot {
-  position: absolute;
-  top: 50%;
-  width: 10px;
-  height: 10px;
-  transform: translate(-50%, -50%);
-  border-radius: 50%;
-  background: #fffbe6;
-  box-shadow: 0 0 12px 3px rgba(255, 232, 154, 0.9);
-  transition: left 0.26s cubic-bezier(0.22, 1, 0.36, 1);
-  pointer-events: none;
-}
-
-.preload-steps {
-  display: flex;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 24px;
-}
-
-.preload-step-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
-  border-radius: 999px;
-  font-size: 11px;
-  letter-spacing: 0.6px;
-  color: rgba(242, 224, 174, 0.58);
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(212, 175, 55, 0.16);
-  transition: all 0.35s ease;
-}
-
-.preload-step-pill.is-ready {
-  color: #fceea7;
-  background: rgba(212, 175, 55, 0.14);
-  border-color: rgba(243, 207, 122, 0.48);
-  box-shadow: 0 0 14px rgba(212, 175, 55, 0.16);
-}
-
-.preload-step-icon {
-  font-size: 11px;
-  display: inline-block;
-}
-
-.preload-step-pill:not(.is-ready) .preload-step-icon {
-  animation: preloadSpin 1.6s linear infinite;
-}
-
-@keyframes preloadSpin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@media (max-width: 520px) {
-  .preload-card {
-    padding: 32px 22px 26px;
-    border-radius: 18px;
-  }
-
-  .preload-title {
-    font-size: 24px;
-    letter-spacing: 3px;
-  }
-
-  .preload-steps {
-    gap: 8px;
-  }
+@media (prefers-reduced-motion: reduce) {
+  .preload-overlay, .preload-lights .bulb { transition: none; }
+  .preload-sparkle { animation: none; }
 }

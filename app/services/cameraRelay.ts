@@ -73,7 +73,9 @@ export function sendFrames(
     await capture();
   }
   function report(error: Error) {
-    if (!stopped) failure(error.message);
+    if (stopped) return;
+    console.warn("[Camera] Relay failed:", error);
+    failure("视频中继失败，请用系统浏览器重新扫描电脑上的二维码。");
   }
   start().catch(report);
   return {

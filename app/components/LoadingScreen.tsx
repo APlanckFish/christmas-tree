@@ -1,13 +1,6 @@
-interface LoadingStep {
-  key: string;
-  label: string;
-  ready: boolean;
-}
-
 interface LoadingScreenProps {
   progress: number; // 0..100
   statusText: string;
-  steps: LoadingStep[];
   fadingOut: boolean;
 }
 
@@ -25,7 +18,6 @@ const SPARKLES = [
 export default function LoadingScreen({
   progress,
   statusText,
-  steps,
   fadingOut,
 }: LoadingScreenProps) {
   const clamped = Math.max(0, Math.min(100, Math.round(progress)));
@@ -55,7 +47,6 @@ export default function LoadingScreen({
 
       <div className="preload-card">
         <div className="preload-emblem" aria-hidden="true">
-          <div className="preload-emblem-glow" />
           <svg viewBox="0 0 80 88" className="preload-tree-svg">
             <defs>
               <linearGradient id="goldGrad" x1="0%" y1="0%" x2="0%" y2="100%">
@@ -95,45 +86,31 @@ export default function LoadingScreen({
           </svg>
         </div>
 
-        <h1 className="preload-title">Merry Christmas</h1>
-        <p className="preload-subtitle">小秋秋 · 正在点亮冬夜圣诞树</p>
-
-        <div className="preload-meter-header">
-          <span className="preload-status-text">{statusText}</span>
-          <span className="preload-percent">{clamped}%</span>
-        </div>
-
-        <div
-          className="preload-bar-track"
+        <h1 className="preload-title">圣诞快乐</h1>
+        <svg
+          className="preload-lights"
+          viewBox="0 0 360 56"
           role="progressbar"
+          aria-label="加载进度"
           aria-valuenow={clamped}
           aria-valuemin={0}
           aria-valuemax={100}
         >
-          <div className="preload-bar-fill" style={{ width: `${clamped}%` }}>
-            <span className="preload-bar-shimmer" />
-          </div>
-          {clamped > 2 && clamped < 100 && (
-            <span
-              className="preload-bar-dot"
-              style={{ left: `${clamped}%` }}
-              aria-hidden="true"
-            />
-          )}
-        </div>
-
-        <div className="preload-steps">
-          {steps.map((step) => (
-            <div
-              key={step.key}
-              className={`preload-step-pill ${step.ready ? "is-ready" : ""}`}
-            >
-              <span className="preload-step-icon" aria-hidden="true">
-                {step.ready ? "✓" : "◌"}
-              </span>
-              <span>{step.label}</span>
-            </div>
-          ))}
+          <path d="M10 7 Q180 55 350 7" fill="none" stroke="#738699" />
+          {Array.from({ length: 17 }, (_, i) => {
+            const t = i / 16;
+            const lit = clamped >= ((i + 1) * 100) / 17;
+            return (
+              <g key={i} transform={`translate(${10 + t * 340} ${7 + 96 * t * (1-t)}) rotate(${(0.5-t)*32})`}>
+                <rect x="-2.5" y="-1" width="5" height="6" rx="1" fill="#ae9163" />
+                <ellipse className={lit ? "bulb lit" : "bulb"} cy="10" rx="3.8" ry="6" />
+              </g>
+            );
+          })}
+        </svg>
+        <div className="preload-caption">
+          <span>{statusText}</span>
+          <span className="preload-percent">{clamped}%</span>
         </div>
       </div>
     </div>

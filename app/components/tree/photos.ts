@@ -3,23 +3,21 @@ import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeom
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
 import { crown, polar, scatterPoint } from "./layout";
 
-
-const remoteUrls = [
-  "https://cos-1254079141.cos.ap-shanghai.myqcloud.com/picture/wedding/a_%2814%29%20%E6%8B%B7%E8%B4%9D.jpg",
-  "https://cos-1254079141.cos.ap-shanghai.myqcloud.com/picture/wedding/a_%2818%29.jpg",
-  "https://cos-1254079141.cos.ap-shanghai.myqcloud.com/picture/wedding/a_%282%29%20%E6%8B%B7%E8%B4%9D.jpg",
-  "https://cos-1254079141.cos.ap-shanghai.myqcloud.com/picture/wedding/a_%2820%29%20%E6%8B%B7%E8%B4%9D.jpg",
-  "https://cos-1254079141.cos.ap-shanghai.myqcloud.com/picture/wedding/a_%2826%29%20%E6%8B%B7%E8%B4%9D.jpg",
-  "https://cos-1254079141.cos.ap-shanghai.myqcloud.com/picture/wedding/a_%2828%29%20%E6%8B%B7%E8%B4%9D.jpg",
-  "https://cos-1254079141.cos.ap-shanghai.myqcloud.com/picture/wedding/a_%2831%29%20%E6%8B%B7%E8%B4%9D.jpg",
-  "https://cos-1254079141.cos.ap-shanghai.myqcloud.com/picture/wedding/a_%2834%29.jpg",
-  "https://cos-1254079141.cos.ap-shanghai.myqcloud.com/picture/wedding/a_%2837%29.jpg",
-  "https://cos-1254079141.cos.ap-shanghai.myqcloud.com/picture/wedding/a_%2838%29%20%E6%8B%B7%E8%B4%9D.jpg",
+const photoBase = "https://cos-1254079141.cos.ap-shanghai.myqcloud.com/picture/christmas";
+const defaultPhotos = [
+  "/wallpapers/scenic-kelingking.jpg",
+  "/wallpapers/scenic-patagonia.jpg",
+  "/wallpapers/scenic-golden-gate.jpg",
+  "/wallpapers/scenic-great-wall.jpg",
+  "/wallpapers/scenic-greenland.jpg",
+  "/wallpapers/scenic-monument-valley.jpg",
+  "/wallpapers/scenic-iceland.jpg",
+  "/wallpapers/scenic-zhangjiajie.jpg",
+  "/wallpapers/scenic-manhattan.jpg",
+  "/wallpapers/scenic-himalayas.jpg",
+  "/wallpapers/scenic-liwa.jpg",
+  "/wallpapers/scenic-oregon-coast.jpg",
 ];
-
-const defaultPhotos = remoteUrls.map(
-  (item) => item + "?imageView2/2/w/1920/h/1920/q/92/format/jpg",
-);
 
 // Four mitred rails, with the grain running along each edge.
 function walnut() {
@@ -131,7 +129,7 @@ export function memories(
     return last;
   }
   const paper = new THREE.MeshBasicMaterial({ color: 0xfaf7f0, toneMapped: false });
-  function load(url: string) {
+  function load(url: string, fallback?: string) {
     if (sources.has(url)) return;
     sources.add(url);
     loader.load(url, (texture) => {
@@ -171,11 +169,17 @@ export function memories(
       const photo = { frame, tree, end: scatterPoint(), rotation };
       photos.push(photo);
       remaining.push(photo);
-    }, undefined, () => sources.delete(url));
+    }, undefined, () => {
+      sources.delete(url);
+      if (!disposed && fallback) load(fallback);
+    });
   }
   const upload = (event: Event) => load((event as CustomEvent).detail.imageUrl);
   window.addEventListener("add-photo", upload);
-  defaultPhotos.forEach(load);
+  // COS 图片处理接口支持跨域纹理加载，失败时使用本地原图。
+  for (const path of defaultPhotos) {
+    load(`${photoBase}${path}?imageView2/2/w/1280/q/85/format/jpg`, path);
+  }
 
   const face = new THREE.Quaternion();
   const delta = new THREE.Quaternion();

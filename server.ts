@@ -65,10 +65,11 @@ const reactRouterHandler = createRequestListener({
 const requestListener: http.RequestListener = (req, res) => {
   const url = (req.url || "/").split("?")[0];
 
-  // Vite 将 public 下的贴图、音乐和 MediaPipe 资源复制到 build/client 根目录。
+  // Vite 将 public 下的贴图、音乐、壁纸和 MediaPipe 资源复制到 build/client 根目录。
   const bundled = url.startsWith("/assets/");
   const isMediaPipe = url.startsWith("/mediapipe/");
-  if (bundled || isMediaPipe || url === "/fir.png" || url === "/bgm.mp3" || url.startsWith("/public/")) {
+  const isWallpaper = url.startsWith("/wallpapers/");
+  if (bundled || isMediaPipe || isWallpaper || url === "/fir.png" || url === "/bgm.mp3" || url.startsWith("/public/")) {
     const baseDir = !url.startsWith("/public/")
       ? clientBuildPath
       : path.resolve(__dirname, "./public");
